@@ -49,11 +49,14 @@
 
 // ─── I2S audio ─────────────────────────────────────────────────────────
 #define PG_AUDIO_SR        16000
-#define PG_AUDIO_WINDOW_MS 100             // shrunk from 1000 ms for fast cycles
-#define PG_AUDIO_SAMPLES   ((PG_AUDIO_SR * PG_AUDIO_WINDOW_MS) / 1000)
+// 1024 samples = 64 ms @ 16 kHz; matches the in-firmware FFT length so we
+// don't need to zero-pad. Bin width = 16000/1024 = 15.6 Hz.
+#define PG_AUDIO_SAMPLES   1024
+#define PG_AUDIO_WINDOW_MS ((PG_AUDIO_SAMPLES * 1000) / PG_AUDIO_SR)
 #ifndef PG_FFT_N
-#define PG_FFT_N        2048
+#define PG_FFT_N        1024
 #endif
+#define PG_FFT_LOG2N    10                  // log2(1024)
 
 // ─── Vibration (analog ADC) ────────────────────────────────────────────
 #define PG_VIB_SAMPLE_HZ 1000

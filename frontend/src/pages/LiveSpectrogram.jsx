@@ -1,22 +1,18 @@
-// Live audio + full sensor diagnostics for one selected device.
+// Live audio spectrogram + full sensor diagnostics for one selected device.
 //
-// Top: a large pulsing VU meter showing instant RMS (responds to ANY sound).
-// Middle: scrolling oscilloscope painted from the firmware's `wv` array
-//         (32 amplitude samples per 100 ms reading -> 320 columns/sec).
-// Bottom: 4 dedicated 60-reading line charts, one per sensor.
+// The big canvas is a real frequency-domain spectrogram (time on X, frequency
+// on Y, color = energy). The 2-5 kHz Red Palm Weevil signature band is
+// outlined in red; when SA sustains >= 60 the overlay flashes a warning.
 //
-// What triggers the mic display:
-//   - VU meter pulses with broadband loudness (RMS dBFS, -90 = silence, -20 = loud)
-//   - Oscilloscope shows high-resolution amplitude across the 100 ms window
-//   - Click counter ticks on transient peaks (envelope > 2.5x running mean)
+// The firmware computes a 1024-point FFT every 250 ms and ships 16 band
+// energies (`bands16`, 500 Hz wide each, covering 0 - 8 kHz).
 import { useEffect, useRef, useState } from 'react';
-import { Activity, ChevronDown, Mic, Waves, Thermometer, Wind, Volume2, Zap, AudioLines } from 'lucide-react';
+import { Activity, ChevronDown, Mic, Waves, Thermometer, Wind, Volume2, Zap, AudioLines, AlertTriangle } from 'lucide-react';
 import {
   ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid,
 } from 'recharts';
 
 import Card from '../components/ui/Card.jsx';
-import LiveBadge from '../components/LiveBadge.jsx';
 import { Badge, severityType } from '../components/ui/Badge.jsx';
 import { useDevices } from '../hooks/useDevices.js';
 import { onEvent, subscribeSpectrogram, unsubscribeSpectrogram } from '../socket.js';
@@ -24,44 +20,52 @@ import { api } from '../api.js';
 import { useCountUp } from '../hooks/useCountUp.js';
 
 const HISTORY_KEEP = 120;
-const OSC_WIDTH    = 800;
-const OSC_HEIGHT   = 200;
+const SPEC_WIDTH   = 800;
+const SPEC_HEIGHT  = 256;
+const NUM_BANDS    = 16;
+const BAND_HZ      = 500;
+const RPW_BAND_LO  = 4;          // 2 kHz
+const RPW_BAND_HI  = 10;         // 5 kHz
 
-// VU meter: maps -80..0 dBFS to 0..1 fill ratio.
 const dbToFraction = (db) => {
   if (db == null) return 0;
   return Math.max(0, Math.min(1, (db + 80) / 80));
 };
 
-// Convert a `wv` byte (0..100) to a column color and bar height (0..1).
-// 0 ≈ silent (-60 dB), 100 ≈ full scale (0 dB)
-const wvColor = (v) => {
-  // green at quiet -> yellow -> orange -> red at loud
-  const t = v / 100;
-  if (t < 0.4) return ['#10b981', t / 0.4];                    // emerald
-  if (t < 0.7) return ['#f59e0b', (t - 0.4) / 0.3];            // amber
-  return ['#ef4444', (t - 0.7) / 0.3];                          // red
+// Viridis-ish color map (input -90..-10 dBFS).
+const dbToRGBA = (db) => {
+  const t = Math.max(0, Math.min(1, (db + 80) / 80));
+  const stops = [
+    [ 12,  10,  30, 255],
+    [ 50,  30, 100, 255],
+    [120,  60, 150, 255],
+    [200, 110, 100, 255],
+    [255, 200,  50, 255],
+  ];
+  const idx = t * (stops.length - 1);
+  const lo = Math.floor(idx);
+  const hi = Math.min(stops.length - 1, lo + 1);
+  const f = idx - lo;
+  return [
+    Math.round(stops[lo][0] * (1 - f) + stops[hi][0] * f),
+    Math.round(stops[lo][1] * (1 - f) + stops[hi][1] * f),
+    Math.round(stops[lo][2] * (1 - f) + stops[hi][2] * f),
+    255,
+  ];
 };
 
 
-// ─── Big VU meter ──────────────────────────────────────────────────────
-const VuMeter = ({ rmsDb, classification }) => {
+const VuMeter = ({ rmsDb }) => {
   const fill = dbToFraction(rmsDb);
   const animatedFill = useCountUp(Math.round(fill * 100), { duration: 80 });
   const pct = animatedFill / 100;
   const ringColor = pct > 0.7 ? '#ef4444' : pct > 0.4 ? '#f59e0b' : '#10b981';
-
   return (
     <div className="flex flex-col items-center">
-      <div className="relative w-44 h-44">
-        {/* Outer pulsing glow */}
+      <div className="relative w-40 h-40">
         <div className="absolute inset-0 rounded-full pointer-events-none transition-opacity"
-             style={{
-               background: `radial-gradient(circle, ${ringColor}55 0%, transparent 70%)`,
-               opacity: pct,
-               transform: `scale(${1 + pct * 0.3})`,
-             }} />
-        {/* SVG ring */}
+             style={{ background: `radial-gradient(circle, ${ringColor}55 0%, transparent 70%)`,
+                      opacity: pct, transform: `scale(${1 + pct * 0.3})` }} />
         <svg className="absolute inset-0 -rotate-90" viewBox="0 0 200 200">
           <circle cx="100" cy="100" r="80" stroke="currentColor" strokeWidth="10"
                   fill="transparent" className="text-gray-200 dark:text-gray-800" />
@@ -72,88 +76,121 @@ const VuMeter = ({ rmsDb, classification }) => {
                   style={{ transition: 'stroke-dashoffset 60ms linear, stroke 200ms' }} />
         </svg>
         <div className="absolute inset-0 flex items-center justify-center flex-col">
-          <Volume2 size={28} style={{ color: ringColor }} />
-          <div className="text-3xl font-black tabular-nums mt-1" style={{ color: ringColor }}>
+          <Volume2 size={26} style={{ color: ringColor }} />
+          <div className="text-2xl font-black tabular-nums mt-1" style={{ color: ringColor }}>
             {rmsDb != null ? Math.round(rmsDb) : '–'}
           </div>
-          <div className="text-[10px] uppercase tracking-widest text-gray-400 dark:text-gray-500">dBFS</div>
+          <div className="text-[10px] uppercase tracking-widest text-gray-400">dBFS</div>
         </div>
       </div>
-      <div className="text-xs text-gray-500 dark:text-gray-400 mt-2 text-center">
-        loudness · -80 quiet · 0 max
-      </div>
+      <div className="text-[10px] text-gray-500 dark:text-gray-400 mt-2 uppercase tracking-widest">loudness</div>
     </div>
   );
 };
 
 
-// ─── Scrolling oscilloscope (mini-wave) ────────────────────────────────
-const Oscilloscope = ({ historyRef }) => {
+const Spectrogram = ({ specQueueRef, alertActive }) => {
   const canvasRef = useRef(null);
   const animRef = useRef(null);
-  const lastDrawnSeq = useRef(-1);
 
   useEffect(() => {
     const c = canvasRef.current;
     if (!c) return;
     const ctx = c.getContext('2d');
-    c.width = OSC_WIDTH;
-    c.height = OSC_HEIGHT;
-
-    // Initial: dark bg
+    c.width = SPEC_WIDTH;
+    c.height = SPEC_HEIGHT;
     ctx.fillStyle = '#0a0d14';
-    ctx.fillRect(0, 0, OSC_WIDTH, OSC_HEIGHT);
+    ctx.fillRect(0, 0, SPEC_WIDTH, SPEC_HEIGHT);
 
     const tick = () => {
-      const hist = historyRef.current;
-      // Drain all unprocessed wv arrays
-      while (hist.length > 0) {
-        const r = hist.shift();
-        if (!r.wv || !Array.isArray(r.wv)) continue;
-        const cols = r.wv.length;
-        // Shift canvas left by `cols` pixels
-        ctx.drawImage(c, cols, 0, OSC_WIDTH - cols, OSC_HEIGHT, 0, 0, OSC_WIDTH - cols, OSC_HEIGHT);
-        // Paint the newest cols on the right edge
-        for (let i = 0; i < cols; i++) {
-          const v = r.wv[i] ?? 0;
-          const [color, intensity] = wvColor(v);
-          const x = OSC_WIDTH - cols + i;
-          // Background black for that column
-          ctx.fillStyle = '#0a0d14';
-          ctx.fillRect(x, 0, 1, OSC_HEIGHT);
-          // Centered bar from middle
-          const barH = (v / 100) * (OSC_HEIGHT * 0.92);
-          const y0 = (OSC_HEIGHT - barH) / 2;
-          // Gradient column
-          const grad = ctx.createLinearGradient(0, y0, 0, y0 + barH);
-          grad.addColorStop(0, color);
-          grad.addColorStop(0.5, color);
-          grad.addColorStop(1, color);
-          ctx.fillStyle = grad;
-          ctx.globalAlpha = Math.min(1, 0.4 + intensity * 0.6);
-          ctx.fillRect(x, y0, 1, barH);
-          ctx.globalAlpha = 1;
+      const queue = specQueueRef.current;
+      while (queue.length > 0) {
+        const bands = queue.shift();
+        if (!Array.isArray(bands) || bands.length < NUM_BANDS) continue;
+
+        ctx.drawImage(c, 1, 0, SPEC_WIDTH - 1, SPEC_HEIGHT, 0, 0, SPEC_WIDTH - 1, SPEC_HEIGHT);
+        const colImg = ctx.createImageData(1, SPEC_HEIGHT);
+        for (let y = 0; y < SPEC_HEIGHT; y++) {
+          const bandIdx = Math.floor((1 - y / SPEC_HEIGHT) * NUM_BANDS);
+          const db = bands[Math.min(NUM_BANDS - 1, Math.max(0, bandIdx))] ?? -90;
+          const [r, g, b, a] = dbToRGBA(db);
+          const o = y * 4;
+          colImg.data[o]     = r;
+          colImg.data[o + 1] = g;
+          colImg.data[o + 2] = b;
+          colImg.data[o + 3] = a;
         }
+        ctx.putImageData(colImg, SPEC_WIDTH - 1, 0);
       }
       animRef.current = requestAnimationFrame(tick);
     };
     animRef.current = requestAnimationFrame(tick);
-
     return () => cancelAnimationFrame(animRef.current);
-  }, [historyRef]);
+  }, [specQueueRef]);
+
+  const rpwTopPct    = 1 - (RPW_BAND_HI / NUM_BANDS);
+  const rpwBottomPct = 1 - (RPW_BAND_LO / NUM_BANDS);
 
   return (
-    <canvas ref={canvasRef} className="w-full h-[200px] rounded-2xl spectrogram-canvas" />
+    <div className="relative">
+      <canvas ref={canvasRef} className="w-full h-[256px] rounded-2xl spectrogram-canvas border border-gray-200 dark:border-gray-800" />
+
+      <div className={`absolute pointer-events-none border-y-2 transition-all ${
+        alertActive ? 'border-red-500 bg-red-500/15 animate-pulse' : 'border-red-500/40'
+      }`} style={{ left: 0, right: 0, top: `${rpwTopPct * 100}%`, height: `${(rpwBottomPct - rpwTopPct) * 100}%` }} />
+
+      <div className="absolute right-2 top-1 text-[10px] font-mono text-white/70 bg-black/60 backdrop-blur px-1.5 py-0.5 rounded">8 kHz</div>
+      <div className="absolute right-2 bottom-1 text-[10px] font-mono text-white/70 bg-black/60 backdrop-blur px-1.5 py-0.5 rounded">0 Hz</div>
+      <div className="absolute right-2 text-[10px] font-mono font-bold text-red-300 bg-red-500/40 backdrop-blur px-1.5 py-0.5 rounded"
+           style={{ top: `${rpwTopPct * 100 - 0.5}%` }}>5 kHz</div>
+      <div className="absolute right-2 text-[10px] font-mono font-bold text-red-300 bg-red-500/40 backdrop-blur px-1.5 py-0.5 rounded"
+           style={{ top: `${rpwBottomPct * 100}%`, transform: 'translateY(-100%)' }}>2 kHz · RPW band</div>
+      <div className="absolute left-2 top-1 text-[10px] font-mono text-white/70 bg-black/60 backdrop-blur px-1.5 py-0.5 rounded">freq ↑</div>
+      <div className="absolute left-2 bottom-1 text-[10px] font-mono text-white/70 bg-black/60 backdrop-blur px-1.5 py-0.5 rounded">newest →</div>
+
+      {alertActive && (
+        <div className="absolute top-2 left-1/2 -translate-x-1/2 bg-red-600 text-white text-xs font-black uppercase tracking-widest px-4 py-2 rounded-full flex items-center gap-2 shadow-2xl shadow-red-500/50 animate-pulse">
+          <AlertTriangle size={14} /> RPW signature detected
+        </div>
+      )}
+    </div>
   );
 };
 
 
-// ─── Sensor live chart (recharts LineChart over last N readings) ─────────
-const SensorChart = ({ icon: Icon, title, source, color, valueKey, secondaryKey, secondaryColor, unit, decimals = 1, history }) => {
+const SpectrumBars = ({ bands, alertActive }) => {
+  if (!bands || !Array.isArray(bands) || bands.length < NUM_BANDS) {
+    return <div className="h-16 flex items-center justify-center text-[10px] uppercase tracking-widest text-gray-400">collecting...</div>;
+  }
+  return (
+    <div className="h-16 flex items-end gap-0.5">
+      {bands.slice(0, NUM_BANDS).map((db, i) => {
+        const h = Math.max(2, dbToFraction(db) * 100);
+        const inRpw = i >= RPW_BAND_LO && i < RPW_BAND_HI;
+        const bg = inRpw
+          ? (alertActive ? '#ef4444' : '#f97316')
+          : (h > 60 ? '#fbbf24' : h > 30 ? '#10b981' : '#475569');
+        return (
+          <div key={i} className="flex-1 relative">
+            <div className="rounded-t-sm transition-all" style={{
+              height: `${h}%`, background: bg,
+              boxShadow: inRpw && alertActive ? `0 0 8px ${bg}` : 'none',
+            }} />
+            <div className="absolute -bottom-4 left-0 right-0 text-center text-[8px] font-mono text-gray-400">
+              {((i + 0.5) * BAND_HZ / 1000).toFixed(1)}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
+
+const SensorChart = ({ icon: Icon, title, source, color, valueKey, unit, decimals = 1, history }) => {
   const data = history.map((r, i) => ({
     t: i,
     v: Number.isFinite(r[valueKey]) ? r[valueKey] : null,
-    v2: secondaryKey && Number.isFinite(r[secondaryKey]) ? r[secondaryKey] : null,
   }));
   const last = history[history.length - 1];
   const lastVal = last?.[valueKey];
@@ -177,18 +214,11 @@ const SensorChart = ({ icon: Icon, title, source, color, valueKey, secondaryKey,
             {hasData ? display.toFixed(decimals) : '–'}
             <span className="text-[10px] text-gray-400 dark:text-gray-500 ml-1">{unit}</span>
           </div>
-          {secondaryKey && last?.[secondaryKey] != null && (
-            <div className="text-[10px] text-gray-500 dark:text-gray-400">
-              {last[secondaryKey]?.toFixed(decimals)} {unit}
-            </div>
-          )}
         </div>
       </div>
       <div className="h-24 text-gray-500 dark:text-gray-400">
         {data.length < 2 ? (
-          <div className="h-full flex items-center justify-center text-[10px] uppercase tracking-widest text-gray-400 dark:text-gray-500">
-            collecting...
-          </div>
+          <div className="h-full flex items-center justify-center text-[10px] uppercase tracking-widest text-gray-400 dark:text-gray-500">collecting...</div>
         ) : (
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={data} margin={{ top: 4, right: 4, bottom: 0, left: -28 }}>
@@ -199,11 +229,8 @@ const SensorChart = ({ icon: Icon, title, source, color, valueKey, secondaryKey,
                 contentStyle={{ background: 'rgba(15, 20, 34, 0.95)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 8, fontSize: 11, color: '#e5e7eb', padding: '4px 8px' }}
                 labelStyle={{ display: 'none' }}
                 itemStyle={{ color: '#e5e7eb', padding: 0 }}
-                formatter={(v, name) => [v?.toFixed?.(decimals) + ' ' + unit, name === 'v2' ? 'ambient' : title.toLowerCase()]}
+                formatter={(v) => [v?.toFixed?.(decimals) + ' ' + unit, title.toLowerCase()]}
               />
-              {secondaryKey && (
-                <Line type="monotone" dataKey="v2" stroke={secondaryColor} strokeWidth={1.5} dot={false} strokeDasharray="3 3" connectNulls isAnimationActive={false} />
-              )}
               <Line type="monotone" dataKey="v" stroke={color} strokeWidth={2} dot={false} connectNulls isAnimationActive={false} />
             </LineChart>
           </ResponsiveContainer>
@@ -220,7 +247,9 @@ export const LiveSpectrogram = () => {
   const [streaming, setStreaming] = useState(false);
   const [latest, setLatest] = useState(null);
   const [history, setHistory] = useState([]);
-  const oscQueueRef = useRef([]);                 // queue of unprocessed wv arrays for the canvas
+  const specQueueRef = useRef([]);
+  const [rpwAlert, setRpwAlert] = useState(false);
+  const saStreakRef = useRef(0);
 
   useEffect(() => {
     if (!deviceId && devices.length) {
@@ -233,7 +262,9 @@ export const LiveSpectrogram = () => {
     if (!deviceId) return;
     setLatest(null);
     setHistory([]);
-    oscQueueRef.current = [];
+    specQueueRef.current = [];
+    saStreakRef.current = 0;
+    setRpwAlert(false);
 
     api.readings({ device_id: deviceId, limit: HISTORY_KEEP, since: Math.floor(Date.now()/1000) - 600 })
       .then(rows => {
@@ -254,10 +285,19 @@ export const LiveSpectrogram = () => {
         const next = [...prev, r];
         return next.length > HISTORY_KEEP ? next.slice(-HISTORY_KEEP) : next;
       });
-      // Push wv to the oscilloscope queue (rendered on next animation frame)
-      if (r.wv && Array.isArray(r.wv)) {
-        oscQueueRef.current.push({ wv: r.wv });
+
+      let bands = r.bands16;
+      if (!bands && r.bands_json) {
+        try { bands = JSON.parse(r.bands_json); } catch {}
       }
+      if (bands && Array.isArray(bands)) {
+        specQueueRef.current.push(bands);
+      }
+
+      const sa = r.sa ?? 0;
+      if (sa >= 60) saStreakRef.current = Math.min(saStreakRef.current + 1, 6);
+      else          saStreakRef.current = Math.max(saStreakRef.current - 1, 0);
+      setRpwAlert(saStreakRef.current >= 3);
     });
 
     return () => {
@@ -272,15 +312,14 @@ export const LiveSpectrogram = () => {
 
   return (
     <div className="space-y-5">
-      {/* Header */}
       <Card className="p-5 md:p-6 border border-gray-100 dark:border-gray-800">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
             <h2 className="text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
-              <AudioLines className="text-emerald-500" /> Live Acoustic + Sensor Telemetry
+              <AudioLines className="text-emerald-500" /> Live Audio Spectrogram
             </h2>
             <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
-              INMP441 oscilloscope at 320 columns/sec · all sensors live · 4 Hz refresh
+              INMP441 · 1024-pt FFT · 16 bands × 500 Hz · 4 Hz refresh · 2-5 kHz RPW signature outlined
             </p>
           </div>
 
@@ -289,7 +328,7 @@ export const LiveSpectrogram = () => {
               <select
                 value={deviceId}
                 onChange={(e) => setDeviceId(e.target.value)}
-                className="appearance-none px-4 py-2.5 pr-10 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl text-sm font-bold text-gray-700 dark:text-gray-200 cursor-pointer hover:border-emerald-500 transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="appearance-none px-4 py-2.5 pr-10 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl text-sm font-bold text-gray-700 dark:text-gray-200 cursor-pointer hover:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500"
               >
                 {devices.length === 0 && <option value="">no devices</option>}
                 {devices.map(d => (
@@ -305,87 +344,83 @@ export const LiveSpectrogram = () => {
         </div>
       </Card>
 
-      {/* VU meter + scrolling oscilloscope */}
       <Card className="p-5 md:p-6 border border-gray-100 dark:border-gray-800">
-        <div className="flex flex-col md:flex-row gap-6 items-center">
-          <VuMeter rmsDb={rmsDb} />
-          <div className="flex-1 w-full">
-            <div className="flex justify-between items-baseline mb-2">
-              <h3 className="font-bold text-gray-900 dark:text-white flex items-center gap-2">
-                <Mic size={16} className="text-fuchsia-500" />
-                Audio waveform
-              </h3>
-              <div className="text-[10px] uppercase tracking-widest text-gray-400 dark:text-gray-500">
-                32 samples × 4 Hz = 320 cols/sec
+        <div className="flex flex-col lg:flex-row gap-6 items-stretch">
+          <div className="flex flex-col items-center gap-4 lg:w-48 shrink-0">
+            <VuMeter rmsDb={rmsDb} />
+            <div className="text-center">
+              <div className="text-[10px] uppercase tracking-widest text-gray-400 font-bold mb-1">Acoustic risk</div>
+              <div className={`text-3xl font-black ${
+                (latest?.sa ?? 0) >= 61 ? 'text-red-500' :
+                (latest?.sa ?? 0) >= 31 ? 'text-orange-500' : 'text-emerald-500'
+              }`}>
+                {latest?.sa != null ? Math.round(latest.sa) : '–'}
               </div>
+              <div className="text-[9px] uppercase tracking-widest text-gray-400">SA / 100</div>
             </div>
-            <Oscilloscope historyRef={oscQueueRef} />
-            <div className="grid grid-cols-3 gap-2 mt-3 text-[10px]">
-              <div className="flex items-center gap-1.5 text-gray-500 dark:text-gray-400">
-                <span className="w-2 h-2 rounded-full bg-emerald-500" /> quiet (≤ -36 dB)
+          </div>
+
+          <div className="flex-1 flex flex-col gap-4 min-w-0">
+            <Spectrogram specQueueRef={specQueueRef} alertActive={rpwAlert} />
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <div className="text-[10px] uppercase tracking-widest text-gray-400 font-bold">Current spectrum (instant)</div>
+                <div className="text-[10px] text-gray-500 dark:text-gray-400">x = kHz · highlighted = RPW band</div>
               </div>
-              <div className="flex items-center gap-1.5 text-gray-500 dark:text-gray-400">
-                <span className="w-2 h-2 rounded-full bg-amber-500" /> moderate (-36 to -18 dB)
-              </div>
-              <div className="flex items-center gap-1.5 text-gray-500 dark:text-gray-400">
-                <span className="w-2 h-2 rounded-full bg-red-500" /> loud (≥ -18 dB)
-              </div>
+              <SpectrumBars bands={latest?.bands16} alertActive={rpwAlert} />
             </div>
           </div>
         </div>
 
-        {/* Acoustic feature stats */}
         {latest && (
           <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-sm mt-5">
             <Stat label="Risk score"     value={latest.risk_score?.toFixed(1) ?? '–'} accent={severityType(latest.classification)} />
-            <Stat label="Click rate /s"  value={latest.ac_clk?.toFixed(1) ?? '–'} hint="sudden peaks above ambient × 2.5" />
-            <Stat label="ZCR"            value={latest.ac_zcr?.toFixed(2) ?? '–'} hint="zero-crossings — high pitch indicator" />
+            <Stat label="Click rate /s"  value={latest.ac_clk?.toFixed(1) ?? '–'} hint="2-8 kHz mid-band activity" />
+            <Stat label="ZCR"            value={latest.ac_zcr?.toFixed(2) ?? '–'} hint="zero-crossings per sample" />
             <Stat label="RMS dBFS"       value={latest.ac_rms?.toFixed(1) ?? '–'} hint="broadband loudness" />
-            <Stat label="Cycle"          value="250 ms" hint="4 Hz update rate" />
+            <Stat label="Centroid"       value={latest.ac_cent != null ? Math.round(latest.ac_cent) + ' Hz' : '–'} hint="mean spectral frequency" />
           </div>
         )}
       </Card>
 
-      {/* What triggers what */}
       <Card className="p-5 border border-gray-100 dark:border-gray-800">
         <h3 className="font-bold text-gray-900 dark:text-white flex items-center gap-2 mb-3">
           <Zap size={16} className="text-amber-500" /> What makes the mic respond
         </h3>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 text-xs text-gray-600 dark:text-gray-300">
-          <Trigger title="VU meter (loudness)"
-                   detail="Any sound above ~-70 dBFS makes the ring fill. Snap, voice, knock, breath — all trigger." />
-          <Trigger title="Oscilloscope columns"
-                   detail="Each column = 3.1 ms of audio. Columns turn green/yellow/red based on sub-window RMS in 6-byte 0..100 packets." />
-          <Trigger title="click_rate /s"
-                   detail="Counts envelope spikes (chunk RMS > running mean × 2.5). Fingers tapping = ~5/s, talking = ~2/s, silence = 0." />
-          <Trigger title="ZCR"
-                   detail="Zero-crossing rate. High whistles → 0.4+, normal voice → 0.05-0.20, deep rumble → 0.01-0.03." />
-          <Trigger title="Risk score (acoustic part)"
-                   detail="Larvae-like sustained click pattern in 2-5 kHz. Random noise won't trigger; sustained chewing-like sounds do." />
-          <Trigger title="Sample rate"
-                   detail="16 kHz mono audio → max detectable freq = 8 kHz. Above that gets aliased and ignored." />
+          <Trigger title="Frequency range"
+                   detail="Mic samples at 16 kHz, captures 0 - 8 kHz (Nyquist limit). Anything above 8 kHz is filtered out." />
+          <Trigger title="Spectrogram colors"
+                   detail="Dark purple = quiet (≤ -70 dBFS), green/yellow = moderate, bright yellow = loud (≥ -20 dBFS). Each row spans 500 Hz." />
+          <Trigger title="VU meter"
+                   detail="Pulses with broadband loudness (RMS dBFS). Voice, knock, breath, anything above ~-70 dBFS lights it up." />
+          <Trigger title="RPW signature band (2-5 kHz)"
+                   detail="The red-outlined band on the spectrogram. Sustained energy here for ≥ 3 readings (~0.75 s) flashes the red 'RPW signature detected' alert." />
+          <Trigger title="Sustained click pattern"
+                   detail="When mid-band (2-8 kHz) energy stays high relative to low band, click_rate goes up and SA score increases. Talking ≈ 10-20, knocking ≈ 30-50, sustained tone or scratching = 60+." />
+          <Trigger title="Risk score (SA part)"
+                   detail="Combines band-power ratio + click rate + spectral peakiness + centroid match (~4.5 kHz). When SA reaches 60 for 3 readings, the dashboard treats it as RPW signature." />
         </div>
       </Card>
 
-      {/* All sensor charts */}
       <div>
         <div className="flex items-center justify-between mb-3">
           <h3 className="font-bold text-lg text-gray-900 dark:text-white flex items-center gap-2">
             <Activity size={18} className="text-emerald-500" />
-            All sensors · last 120 readings (~30 s window)
+            All sensors · last 120 readings (~30 s)
           </h3>
           <div className="text-xs text-gray-500 dark:text-gray-400">streams in real-time</div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <SensorChart icon={Mic}        title="Acoustic click rate" source="INMP441 · I2S"
-                       color="#d946ef" valueKey="ac_clk"     unit="/sec" decimals={1} history={history} />
-          <SensorChart icon={Waves}      title="Vibration RMS"        source="LM393 · ADC"
-                       color="#06b6d4" valueKey="vib_rms"    unit="g"    decimals={3} history={history} />
+          <SensorChart icon={Mic}        title="Acoustic SA score"     source="INMP441 + FFT"
+                       color="#d946ef" valueKey="sa"      unit=""    decimals={0} history={history} />
+          <SensorChart icon={Waves}      title="Vibration RMS"          source="LM393 · ADC"
+                       color="#06b6d4" valueKey="vib_rms" unit="g"   decimals={3} history={history} />
           <SensorChart icon={Thermometer} title="Trunk core temperature" source="DS18B20 · 1-Wire"
-                       color="#f97316" valueKey="core_c"     unit="°C"   decimals={1} history={history} />
+                       color="#f97316" valueKey="core_c"  unit="°C"  decimals={1} history={history} />
           <SensorChart icon={Wind}       title="Acoustic RMS (loudness)" source="INMP441 · dBFS"
-                       color="#10b981" valueKey="ac_rms"     unit="dB"   decimals={1} history={history} />
+                       color="#10b981" valueKey="ac_rms"  unit="dB"  decimals={1} history={history} />
         </div>
       </div>
     </div>
