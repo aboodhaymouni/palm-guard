@@ -1,0 +1,18 @@
+{
+  "name": "palm-guard",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Palm Guard — AI-Powered Multi-Sensor Early Warning System for Red Palm Weevil (ESP32-S3 + Node.js + React)",
+  "scripts": {
+    "install:all": "npm install && cd backend && npm install && cd ../frontend && npm install",
+    "dev": "concurrently -n backend,frontend -c blue,green \"npm run dev --prefix backend\" \"npm run dev --prefix frontend\"",
+    "start": "concurrently -n backend,frontend -c blue,green \"npm start --prefix backend\" \"npm run dev --prefix frontend\"",
+    "backend": "npm run dev --prefix backend",
+    "frontend": "npm run dev --prefix frontend",
+    "mock": "python tools/mock_device.py",
+    "seed": "python tools/seed_palms.py"
+  },
+  "devDependencies": {
+    "concurrently": "^9.0.1"
+  }
+}

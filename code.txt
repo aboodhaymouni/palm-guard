@@ -1,0 +1,1679 @@
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { 
+  ArrowRight, ShieldCheck, Activity, Battery, Signal, Zap, 
+  MapPin, Bell, User, ChevronDown, X, 
+  Thermometer, LayoutDashboard, Trees, 
+  AlertTriangle, Network, FileText, Cpu,
+  MessageSquare, ChevronRight, XCircle, CheckCircle, Smartphone,
+  LogOut, Layers, Filter, Download, Check, RefreshCw, Calendar,
+  Search, Moon, Sun, Bug, ScanLine, Grip, List, MoreHorizontal, Menu,
+  Send, Plus, Crosshair, Box, Globe, Navigation, Minus, Move
+} from 'lucide-react';
+
+/**
+ * PALM GUARD - SINGLE FILE REACT APP
+ * Contains: Premium Landing Page + SaaS Dashboard (Fully Functional & Mobile Responsive)
+ */
+
+// --- ASSETS CONFIG ---
+const ASSETS = {
+  logo: "https://palmguard1.dev-abdalrahman.com/assists/logo.png", 
+  product: "https://palmguard1.dev-abdalrahman.com/assists/product.png",
+  beforeAfter: "https://palmguard1.dev-abdalrahman.com/assists/7.jpg",
+  xray: "https://palmguard1.dev-abdalrahman.com/assists/2.jpg", // Internal view (revealed in bubble)
+  xrayAlt: "https://palmguard1.dev-abdalrahman.com/assists/3.jpg", // External view (base)
+  aiSpectrogram: "https://palmguard1.dev-abdalrahman.com/assists/1.jpg",
+  // Updated to the requested farm image
+  satelliteMap: "https://palmguard1.dev-abdalrahman.com/assists/palmfarm.jpg" 
+};
+
+// --- MOCK DATA ---
+const FARM_STATS = {
+  totalPalms: 12450,
+  atRisk: 42,
+  critical: 3,
+  avgRisk: 12, // %
+  online: 99.8,
+  lastSync: 'Just now'
+};
+
+const ALERT_DATA = [
+  { id: 1, severity: 'critical', palmId: 'P-1024', message: 'High-frequency vibration detected (larvae match)', time: '2m ago', status: 'New' },
+  { id: 2, severity: 'warning', palmId: 'P-0551', message: 'Internal temp anomaly (+4°C variance)', time: '15m ago', status: 'Pending' },
+  { id: 3, severity: 'low', palmId: 'P-2201', message: 'Battery level < 15%', time: '1h ago', status: 'Resolved' },
+  { id: 4, severity: 'warning', palmId: 'P-0092', message: 'Mesh node latency high', time: '3h ago', status: 'Investigating' },
+  { id: 5, severity: 'critical', palmId: 'P-1012', message: 'Sudden temperature spike', time: '4h ago', status: 'New' },
+  { id: 6, severity: 'warning', palmId: 'P-1045', message: 'Signal interference detected', time: '5h ago', status: 'Resolved' },
+];
+
+const REPORTS_DATA = [
+  { id: 1, name: 'Weekly Health Summary', date: 'Oct 24, 2025', size: '1.2 MB', type: 'PDF' },
+  { id: 2, name: 'Critical Incidents Log', date: 'Oct 23, 2025', size: '845 KB', type: 'CSV' },
+  { id: 3, name: 'Battery Efficiency Report', date: 'Oct 20, 2025', size: '2.4 MB', type: 'PDF' },
+];
+
+// Generate a grid of palms
+const PALM_GRID_DATA = Array.from({ length: 80 }, (_, i) => {
+  let status = 'healthy';
+  let id = `P-${1000 + i}`;
+  
+  if (id === 'P-1024') status = 'critical';
+  if (id === 'P-1012') status = 'critical';
+  if (id === 'P-0551') status = 'risk';
+  if (i === 12) { id = 'P-1012'; status = 'critical'; } 
+  if (i === 24) { id = 'P-1024'; status = 'critical'; }
+  if (i === 51) { id = 'P-0551'; status = 'risk'; }
+  
+  const row = Math.floor(i / 10);
+  const col = i % 10;
+  
+  // Adjusted coordinates to cluster around 31.9176, 35.5893
+  const centerLat = 31.917632;
+  const centerLng = 35.589378;
+  const latOffset = (row - 4) * 0.00015; // Spread vertically
+  const lngOffset = (col - 5) * 0.00015; // Spread horizontally
+
+  return { 
+    id, 
+    status, 
+    x: col, 
+    y: row,
+    // Real Coordinates for Satellite Map
+    lat: centerLat + latOffset + (Math.random() * 0.00002),
+    lng: centerLng + lngOffset + (Math.random() * 0.00002),
+    connections: [
+      i + 1 < 80 && (i + 1) % 10 !== 0 ? i + 1 : null,
+      i + 10 < 80 ? i + 10 : null 
+    ].filter(Boolean)
+  };
+});
+
+// --- HELPER HOOKS & COMPONENTS ---
+
+// Enhanced Bug Animation Component
+const BugSwarm = () => {
+  const [bugs, setBugs] = useState([]);
+  const [zaps, setZaps] = useState([]);
+  const containerRef = useRef(null);
+
+  useEffect(() => {
+    // Initial spawn
+    const initialBugs = Array.from({ length: 15 }).map((_, i) => createBug(i)); 
+    setBugs(initialBugs);
+
+    const interval = setInterval(() => {
+      setBugs(prevBugs => {
+        return prevBugs.map(bug => {
+          if (bug.dead) {
+             if (bug.deathTimer > 30) return createBug(bug.id); 
+             return { ...bug, deathTimer: bug.deathTimer + 1 };
+          }
+
+          // Target center (product location) - Tuned for new image position
+          const targetX = 50; 
+          const targetY = 30; // Higher target due to image move
+          
+          const dx = targetX - bug.x;
+          const dy = targetY - bug.y;
+          const distance = Math.sqrt(dx * dx + dy * dy);
+          
+          // Zap threshold
+          if (distance < 12) {
+            triggerZap(bug.x, bug.y);
+            return { ...bug, dead: true, deathTimer: 0 };
+          }
+
+          // Movement
+          const speed = 0.2 + (Math.random() * 0.2);
+          const angle = Math.atan2(dy, dx) + (Math.random() - 0.5) * 0.3; 
+          
+          return {
+            ...bug,
+            x: bug.x + Math.cos(angle) * speed,
+            y: bug.y + Math.sin(angle) * speed,
+            angle: angle * (180 / Math.PI) + 90
+          };
+        });
+      });
+    }, 50);
+
+    return () => clearInterval(interval);
+  }, []);
+
+  const triggerZap = (x, y) => {
+    const id = Date.now() + Math.random();
+    setZaps(prev => [...prev, { id, x, y }]);
+    setTimeout(() => {
+      setZaps(prev => prev.filter(z => z.id !== id));
+    }, 500);
+  };
+
+  function createBug(id) {
+    const edge = Math.floor(Math.random() * 4);
+    let x, y;
+    switch(edge) {
+      case 0: x = Math.random() * 100; y = -20; break;
+      case 1: x = 120; y = Math.random() * 100; break;
+      case 2: x = Math.random() * 100; y = 120; break;
+      case 3: x = -20; y = Math.random() * 100; break;
+      default: x = 0; y = 0;
+    }
+    return { id, x, y, dead: false, deathTimer: 0, angle: 0 };
+  }
+
+  return (
+    <div ref={containerRef} className="absolute inset-0 pointer-events-none z-0 overflow-hidden">
+      {/* Bugs */}
+      {bugs.map(bug => (
+        <div 
+          key={bug.id}
+          style={{ 
+            left: `${bug.x}%`, 
+            top: `${bug.y}%`,
+            transform: `translate(-50%, -50%) rotate(${bug.angle}deg) scale(${bug.dead ? 0 : 1})`,
+            opacity: bug.dead ? 0 : 0.8,
+            transition: 'transform 0.2s linear, opacity 0.1s'
+          }}
+          className="absolute w-4 h-4 flex items-center justify-center text-gray-400 dark:text-gray-600"
+        >
+          <Bug 
+            size={16} 
+            strokeWidth={1.5} 
+          />
+        </div>
+      ))}
+
+      {/* Zap Effects */}
+      {zaps.map(zap => (
+        <div 
+          key={zap.id}
+          style={{ left: `${zap.x}%`, top: `${zap.y}%` }}
+          className="absolute w-8 h-8 -translate-x-1/2 -translate-y-1/2 pointer-events-none"
+        >
+          <div className="absolute inset-0 bg-green-400/50 rounded-full animate-ping opacity-75"></div>
+          <div className="absolute inset-0 border-2 border-white rounded-full animate-ping delay-75 opacity-100"></div>
+          <div className="absolute inset-0 flex items-center justify-center">
+             <Zap size={10} className="text-yellow-300 animate-pulse" fill="currentColor" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+};
+
+const useToast = () => {
+  const [toasts, setToasts] = useState([]);
+  const addToast = (message, type = 'success') => {
+    const id = Date.now();
+    setToasts(prev => [...prev, { id, message, type }]);
+    setTimeout(() => setToasts(prev => prev.filter(t => t.id !== id)), 3000);
+  };
+  return { toasts, addToast };
+};
+
+const ToastContainer = ({ toasts }) => (
+  <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[60] flex flex-col gap-3 pointer-events-none w-full max-w-md px-4">
+    {toasts.map(toast => (
+      <div 
+        key={toast.id} 
+        className={`
+          flex items-center gap-3 px-5 py-3.5 rounded-2xl shadow-2xl backdrop-blur-xl animate-fade-in-up border
+          ${toast.type === 'success' ? 'bg-white/90 dark:bg-gray-800/90 border-green-200 dark:border-green-800 text-green-800 dark:text-green-300' : 'bg-white/90 dark:bg-gray-800/90 border-gray-200 dark:border-gray-700 text-gray-800 dark:text-gray-200'}
+        `}
+      >
+        {toast.type === 'success' ? <CheckCircle size={18} className="text-green-500"/> : <Activity size={18}/>}
+        <span className="text-sm font-semibold tracking-wide">{toast.message}</span>
+      </div>
+    ))}
+  </div>
+);
+
+// 1. UI COMPONENTS
+// Upgraded Card to have better depth in light mode with hover lift
+const Card = ({ children, className = "" }) => (
+  <div className={`bg-white dark:bg-gray-900 rounded-[2rem] shadow-[0_20px_40px_-15px_rgba(0,0,0,0.05)] dark:shadow-sm border border-gray-100 dark:border-gray-800 transition-all duration-300 hover:shadow-[0_25px_50px_-12px_rgba(0,0,0,0.1)] dark:hover:border-gray-700 ${className}`}>
+    {children}
+  </div>
+);
+
+const Badge = ({ type, text }) => {
+  const colors = {
+    success: 'bg-green-50 text-green-700 border-green-200 dark:bg-green-500/10 dark:text-green-400 dark:border-green-500/20',
+    warning: 'bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-500/10 dark:text-orange-400 dark:border-orange-500/20',
+    critical: 'bg-red-50 text-red-700 border-red-200 dark:bg-red-500/10 dark:text-red-400 dark:border-red-500/20',
+    neutral: 'bg-gray-50 text-gray-600 border-gray-200 dark:bg-gray-500/10 dark:text-gray-400 dark:border-gray-500/20',
+  };
+  return (
+    <span className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider border ${colors[type] || colors.neutral}`}>
+      {text}
+    </span>
+  );
+};
+
+const DarkModeToggle = ({ isDark, toggle }) => (
+  <button 
+    onClick={toggle}
+    className="p-2.5 rounded-full text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800 transition-all active:scale-95 border border-transparent hover:border-gray-200 dark:hover:border-gray-700"
+  >
+    {isDark ? <Sun size={18} /> : <Moon size={18} />}
+  </button>
+);
+
+// 2. LANDING PAGE SECTIONS
+const LandingHeader = ({ onLogin, isDark, toggleTheme }) => {
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+
+  return (
+    <nav className="fixed top-0 w-full z-50 bg-white/70 dark:bg-black/70 backdrop-blur-xl border-b border-gray-200/50 dark:border-white/5 transition-all duration-300 supports-[backdrop-filter]:bg-white/60">
+      <div className="max-w-7xl mx-auto px-6 h-20 flex items-center justify-between">
+        <div className="flex items-center gap-3 cursor-pointer group" onClick={() => window.scrollTo(0,0)}>
+          <img src={ASSETS.logo} alt="Palm Guard" className="h-10 w-auto group-hover:scale-105 transition-transform" />
+          <span className="font-bold text-xl tracking-tight text-green-900 dark:text-white">Palm Guard</span>
+        </div>
+        
+        {/* Desktop Navigation */}
+        <div className="hidden md:flex items-center gap-10 text-sm font-medium text-gray-600 dark:text-gray-300">
+          {['Features', 'Technology', 'Dashboard'].map((item) => (
+            <button 
+              key={item}
+              onClick={() => document.getElementById(item.toLowerCase().replace(' ','-') === 'dashboard' ? 'dashboard-preview' : item.toLowerCase() === 'technology' ? 'how-it-works' : 'features').scrollIntoView({behavior: 'smooth'})} 
+              className="relative hover:text-green-700 dark:hover:text-white transition-colors py-2 group"
+            >
+              {item}
+              <span className="absolute bottom-0 left-0 w-0 h-0.5 bg-green-600 dark:bg-white transition-all group-hover:w-full opacity-50"></span>
+            </button>
+          ))}
+        </div>
+
+        <div className="hidden md:flex items-center gap-3">
+          <DarkModeToggle isDark={isDark} toggle={toggleTheme} />
+          <div className="h-6 w-px bg-gray-200 dark:bg-gray-800 mx-1"></div>
+          <button onClick={onLogin} className="text-sm font-semibold text-gray-700 dark:text-gray-200 hover:text-green-700 dark:hover:text-white transition-colors px-3">Log in</button>
+          <button onClick={onLogin} className="bg-gray-900 dark:bg-white text-white dark:text-black px-6 py-2.5 rounded-full text-sm font-bold transition-all shadow-xl hover:shadow-2xl hover:scale-105 active:scale-95">
+            Book Demo
+          </button>
+        </div>
+
+        {/* Mobile Menu Button */}
+        <div className="flex md:hidden items-center gap-3">
+           <DarkModeToggle isDark={isDark} toggle={toggleTheme} />
+           <button 
+             onClick={() => setIsMenuOpen(!isMenuOpen)}
+             className="p-2 text-gray-600 dark:text-gray-300"
+           >
+             {isMenuOpen ? <X size={24} /> : <Menu size={24} />}
+           </button>
+        </div>
+      </div>
+
+      {/* Mobile Dropdown */}
+      {isMenuOpen && (
+        <div className="md:hidden absolute top-20 left-0 w-full bg-white dark:bg-gray-950 border-b border-gray-200 dark:border-gray-800 shadow-2xl flex flex-col p-6 animate-fade-in-up">
+           {['Features', 'Technology', 'Dashboard'].map((item) => (
+            <button 
+              key={item}
+              onClick={() => {
+                setIsMenuOpen(false);
+                document.getElementById(item.toLowerCase().replace(' ','-') === 'dashboard' ? 'dashboard-preview' : item.toLowerCase() === 'technology' ? 'how-it-works' : 'features').scrollIntoView({behavior: 'smooth'});
+              }}
+              className="py-4 text-left text-lg font-medium text-gray-800 dark:text-gray-200 border-b border-gray-100 dark:border-gray-800 last:border-0"
+            >
+              {item}
+            </button>
+          ))}
+          <div className="mt-6 flex flex-col gap-4">
+             <button onClick={onLogin} className="w-full py-3 rounded-xl border border-gray-200 dark:border-gray-700 text-gray-900 dark:text-white font-semibold">Log In</button>
+             <button onClick={onLogin} className="w-full py-3 rounded-xl bg-green-600 text-white font-bold shadow-lg">Book Demo</button>
+          </div>
+        </div>
+      )}
+    </nav>
+  );
+};
+
+const HeroSection = ({ onLogin }) => (
+  <section className="pt-32 pb-20 px-6 min-h-[92vh] flex flex-col items-center justify-center bg-[#FAFAFA] dark:bg-black overflow-hidden relative transition-colors duration-500">
+    
+    {/* Light Mode: Enhanced Mesh Gradients */}
+    <div className="absolute top-0 left-0 w-full h-full bg-[radial-gradient(circle_at_top_left,_var(--tw-gradient-stops))] from-green-100/40 via-transparent to-transparent opacity-100 dark:opacity-0 pointer-events-none"></div>
+    <div className="absolute top-0 right-0 w-full h-full bg-[radial-gradient(circle_at_top_right,_var(--tw-gradient-stops))] from-emerald-100/40 via-transparent to-transparent opacity-100 dark:opacity-0 pointer-events-none"></div>
+    <div className="absolute bottom-0 left-0 w-full h-full bg-[radial-gradient(circle_at_bottom,_var(--tw-gradient-stops))] from-gray-100 via-transparent to-transparent opacity-100 dark:opacity-0 pointer-events-none"></div>
+
+    {/* Dark Mode: Restored Gradient */}
+    <div className="absolute inset-0 bg-gradient-to-b from-transparent via-transparent to-transparent dark:from-black dark:via-gray-950 dark:to-black opacity-0 dark:opacity-100 transition-opacity duration-500 pointer-events-none"></div>
+
+    {/* Dark Mode: Grid */}
+    <div className="absolute inset-0 pointer-events-none opacity-[0.04] dark:opacity-[0.08]" 
+         style={{backgroundImage: 'radial-gradient(#000 1px, transparent 1px)', backgroundSize: '32px 32px'}}>
+    </div>
+
+    <BugSwarm />
+
+    <div className="text-center max-w-5xl mx-auto z-20 relative px-4 mb-0">
+      <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/80 dark:bg-gray-900/80 backdrop-blur-md text-green-700 dark:text-green-400 text-xs font-bold mb-8 border border-green-100 dark:border-gray-800 shadow-sm animate-fade-in-up ring-1 ring-black/5 dark:ring-white/10">
+        <span className="relative flex h-2 w-2">
+          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75"></span>
+          <span className="relative inline-flex rounded-full h-2 w-2 bg-green-500"></span>
+        </span>
+        <span className="tracking-wide uppercase">Solar Mesh 2.0 Active</span>
+      </div>
+      
+      <h1 className="text-5xl md:text-8xl font-bold text-gray-900 dark:text-white tracking-tighter leading-[1] mb-8 animate-fade-in-up delay-100">
+        Protect your palms.
+        <br />
+        <span className="text-transparent bg-clip-text bg-gradient-to-r from-green-600 via-emerald-500 to-green-400 dark:from-green-400 dark:via-emerald-300 dark:to-green-200">
+          Stop the silent killer.
+        </span>
+      </h1>
+      
+      <p className="text-lg md:text-2xl text-gray-500 dark:text-gray-400 mb-12 max-w-2xl mx-auto leading-relaxed font-medium animate-fade-in-up delay-200">
+        The first fully solar-powered, internal acoustic monitoring system that detects Red Palm Weevil <span className="text-gray-900 dark:text-white">before visible damage occurs.</span>
+      </p>
+      
+      {/* Buttons with higher Z-index to sit over image if needed */}
+      <div className="flex flex-col sm:flex-row items-center justify-center gap-4 animate-fade-in-up delay-300 w-full sm:w-auto relative z-40">
+        <button onClick={onLogin} className="group w-full sm:w-auto px-8 py-4 bg-gray-900 dark:bg-white text-white dark:text-black rounded-full font-bold text-lg hover:bg-black dark:hover:bg-gray-100 transition-all shadow-2xl hover:shadow-gray-900/20 dark:hover:shadow-white/20 active:scale-95 flex items-center justify-center gap-2">
+          Get Protected
+          <ArrowRight size={18} className="group-hover:translate-x-1 transition-transform"/>
+        </button>
+        <button 
+          onClick={() => document.getElementById('how-it-works').scrollIntoView({behavior: 'smooth'})} 
+          className="w-full sm:w-auto px-8 py-4 bg-white/50 dark:bg-gray-900/50 backdrop-blur-sm text-gray-900 dark:text-white border border-gray-200 dark:border-gray-800 rounded-full font-bold text-lg hover:bg-white dark:hover:bg-gray-800 transition-all flex items-center justify-center gap-2 active:scale-95 hover:border-gray-300 dark:hover:border-gray-700"
+        >
+          <Zap size={18} className="text-yellow-500" fill="currentColor" />
+          See Technology
+        </button>
+      </div>
+    </div>
+    
+    {/* Product Hero Image - MOVED UP FURTHER with negative margin */}
+    <div className="mt-32 md:-mt-12 relative z-10 w-full max-w-[400px] md:max-w-[650px] mx-auto animate-float cursor-pointer group" onClick={() => document.getElementById('features').scrollIntoView({behavior: 'smooth'})}>
+      {/* Protective Shield Glow - enhanced for light mode */}
+      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[300px] md:w-[400px] h-[300px] md:h-[400px] bg-gradient-to-tr from-green-400/20 to-emerald-300/20 dark:from-green-500/20 dark:to-emerald-300/20 blur-[80px] rounded-full pointer-events-none group-hover:bg-green-500/30 transition-all duration-1000"></div>
+      
+      {/* Active Pulse Ring */}
+      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[250px] md:w-[320px] h-[250px] md:h-[320px] border border-green-500/30 dark:border-green-400/10 rounded-full animate-ping-slow pointer-events-none"></div>
+
+      <img 
+        src={ASSETS.product} 
+        alt="Palm Guard Sensor" 
+        className="w-full h-auto drop-shadow-2xl transform rotate-[165deg] hover:rotate-[180deg] transition-transform duration-1000 ease-out relative z-20" 
+      />
+    </div>
+  </section>
+);
+
+const ComparisonSection = () => (
+  <section id="features" className="py-24 bg-black text-white overflow-hidden relative">
+    <div className="absolute inset-0 bg-[url('https://www.transparenttextures.com/patterns/carbon-fibre.png')] opacity-20"></div>
+    <div className="max-w-7xl mx-auto px-6 relative z-10">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-0 rounded-[3rem] overflow-hidden shadow-2xl border border-white/10 relative h-auto md:h-[650px]">
+        
+        {/* Left Side (Dead) */}
+        <div className="relative h-[400px] md:h-full group overflow-hidden">
+          <div className="absolute inset-0 bg-red-900/40 z-10 mix-blend-multiply transition-opacity duration-700 group-hover:opacity-80"></div>
+          <img src="https://palmguard1.dev-abdalrahman.com/assists/7-1.png" alt="Damaged Palm" className="absolute inset-0 w-[200%] h-full object-cover object-left transition-transform duration-1000 group-hover:scale-105 filter grayscale contrast-125" />
+          <div className="absolute inset-0 flex flex-col justify-center items-center p-8 md:p-12 z-20 bg-black/40 backdrop-blur-[2px] group-hover:backdrop-blur-[4px] transition-all duration-700">
+            <div className="bg-red-500/10 border border-red-500/50 px-4 py-1.5 rounded-full mb-6 backdrop-blur-md">
+               <span className="text-red-400 font-mono tracking-widest text-xs font-bold uppercase">Without Detection</span>
+            </div>
+            <h3 className="text-3xl md:text-5xl font-bold text-center mb-4 md:mb-6 text-white tracking-tight">Silent Infestation</h3>
+            <p className="text-gray-200 text-center max-w-sm text-base md:text-lg leading-relaxed font-medium">By the time visual symptoms appear, internal damage is <span className="text-red-400 font-bold border-b border-red-500/50">irreversible</span>.</p>
+            <div className="mt-8 md:mt-10 w-16 h-16 md:w-20 md:h-20 rounded-full bg-red-500/20 flex items-center justify-center border border-red-500/50">
+               <XCircle className="text-red-500 w-8 h-8 md:w-10 md:h-10" />
+            </div>
+          </div>
+        </div>
+
+        {/* Right Side (Alive) */}
+        <div className="relative h-[400px] md:h-full group overflow-hidden border-t md:border-t-0 md:border-l border-white/10">
+          <div className="absolute inset-0 bg-green-900/30 z-10 mix-blend-multiply transition-opacity duration-700 group-hover:opacity-60"></div>
+           <img src="https://palmguard1.dev-abdalrahman.com/assists/7-2.png" alt="Healthy Palm" className="absolute inset-0 w-[200%] h-full object-cover object-right transition-transform duration-1000 group-hover:scale-105 saturate-150" />
+           <div className="absolute inset-0 flex flex-col justify-center items-center p-8 md:p-12 z-20 bg-gradient-to-t from-black/80 via-black/20 to-transparent backdrop-blur-[1px] group-hover:backdrop-blur-[2px] transition-all duration-700">
+            <div className="bg-green-500/10 border border-green-500/50 px-4 py-1.5 rounded-full mb-6 backdrop-blur-md">
+               <span className="text-green-400 font-mono tracking-widest text-xs font-bold uppercase">With Palm Guard</span>
+            </div>
+            <h3 className="text-3xl md:text-5xl font-bold text-center mb-4 md:mb-6 text-white tracking-tight">Guaranteed Yield</h3>
+            <p className="text-gray-100 text-center max-w-sm text-base md:text-lg leading-relaxed font-medium">AI detects larvae <span className="text-green-400 font-bold border-b border-green-500/50">3-6 months early</span>. Treatment is simple and 100% effective.</p>
+            <div className="mt-8 md:mt-10 w-16 h-16 md:w-20 md:h-20 rounded-full bg-green-500/20 flex items-center justify-center border border-green-500/50 shadow-[0_0_30px_rgba(34,197,94,0.3)]">
+               <CheckCircle className="text-green-400 w-8 h-8 md:w-10 md:h-10" />
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </section>
+);
+
+const HowItWorksSection = () => (
+  <section id="how-it-works" className="py-32 bg-[#FAFAFA] dark:bg-gray-950 transition-colors duration-500 relative">
+     {/* Light Mode Pattern */}
+     <div className="absolute inset-0 opacity-[0.4] dark:opacity-0 pointer-events-none" style={{backgroundImage: 'radial-gradient(#e5e7eb 1px, transparent 1px)', backgroundSize: '30px 30px'}}></div>
+
+    <div className="max-w-7xl mx-auto px-6 relative z-10">
+      <div className="text-center mb-24">
+        <h2 className="text-4xl md:text-6xl font-bold text-gray-900 dark:text-white mb-6 tracking-tighter">Science, not Guesswork.</h2>
+        <p className="text-xl text-gray-500 dark:text-gray-400 max-w-2xl mx-auto font-medium">We use advanced military-grade acoustic sensors to listen to the heartbeat of your farm.</p>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-20 items-center">
+        <div className="relative rounded-[2.5rem] overflow-hidden shadow-2xl border border-gray-200 dark:border-gray-800 group bg-gray-100 dark:bg-gray-900 aspect-square">
+          <img src={ASSETS.aiSpectrogram} alt="AI Analysis" className="w-full h-full object-cover transform transition-transform duration-1000 group-hover:scale-105 mix-blend-overlay opacity-90" />
+          <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent"></div>
+          
+          {/* Overlay UI */}
+          <div className="absolute bottom-6 left-6 right-6 md:bottom-10 md:left-10 md:right-10 bg-white/10 backdrop-blur-xl p-6 md:p-8 rounded-3xl border border-white/10 shadow-2xl">
+             <div className="flex items-center justify-between mb-6">
+                <div className="flex items-center gap-3">
+                    <div className="w-3 h-3 rounded-full bg-red-500 animate-pulse shadow-[0_0_15px_red]"></div>
+                    <span className="text-xs font-bold text-white uppercase tracking-widest">Live Spectrogram</span>
+                </div>
+                <span className="text-xs font-bold font-mono text-red-300 bg-red-500/20 px-2 py-1 rounded">CONFIDENCE: 98.7%</span>
+             </div>
+             <div className="h-16 flex items-end gap-1.5">
+                {[30, 50, 25, 85, 40, 95, 55, 35, 15, 45, 80, 40, 60, 20, 90, 40, 70, 30, 60, 20].map((h, i) => (
+                    <div key={i} style={{height: `${h}%`, animationDelay: `${i * 0.05}s`}} className="flex-1 bg-gradient-to-t from-green-400 to-red-500 rounded-full opacity-90 animate-music-bar"></div>
+                ))}
+             </div>
+          </div>
+        </div>
+
+        <div className="space-y-12">
+          {[
+            { title: "Internal Acoustic Probe", desc: "A rugged sensor inserted into the trunk captures micro-vibrations caused by larvae chewing, filtering out wind and machinery noise.", icon: <Activity className="text-white" /> },
+            { title: "Mesh Network Sync", desc: "Devices create their own secure network (up to 500m range). No Wi-Fi or cellular signal needed at every tree. Data hops to the cloud.", icon: <Network className="text-white" /> },
+            { title: "AI Neural Processing", desc: "Our cloud AI analyzes the audio signature against millions of samples, distinguishing between benign insects and Red Palm Weevil.", icon: <Cpu className="text-white" /> }
+          ].map((item, idx) => (
+            <div key={idx} className="flex gap-8 group">
+              <div className="w-16 h-16 rounded-2xl bg-green-600 dark:bg-green-500/20 flex items-center justify-center shrink-0 shadow-lg group-hover:scale-110 transition-transform duration-300">
+                {item.icon}
+              </div>
+              <div>
+                <h3 className="text-2xl font-bold text-gray-900 dark:text-white mb-3 group-hover:text-green-700 dark:group-hover:text-green-400 transition-colors">{item.title}</h3>
+                <p className="text-gray-600 dark:text-gray-400 leading-relaxed text-lg">{item.desc}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  </section>
+);
+
+const XRaySection = () => {
+  const [mousePos, setMousePos] = useState({ x: 50, y: 50 });
+  // Smoothed position for "liquid" lag effect
+  const [smoothPos, setSmoothPos] = useState({ x: 50, y: 50 });
+  const [isHovering, setIsHovering] = useState(false);
+  const containerRef = useRef(null);
+  const requestRef = useRef(null);
+
+  // LERP function for smooth animation
+  const lerp = (start, end, factor) => start + (end - start) * factor;
+
+  useEffect(() => {
+    const animate = () => {
+      setSmoothPos(prev => ({
+        x: lerp(prev.x, mousePos.x, 0.15), // 0.15 = speed of follow (lower is slower/smoother)
+        y: lerp(prev.y, mousePos.y, 0.15)
+      }));
+      requestRef.current = requestAnimationFrame(animate);
+    };
+    requestRef.current = requestAnimationFrame(animate);
+    return () => cancelAnimationFrame(requestRef.current);
+  }, [mousePos]);
+
+  const handleMouseMove = (e) => {
+    if(!containerRef.current) return;
+    const rect = containerRef.current.getBoundingClientRect();
+    const x = ((e.clientX - rect.left) / rect.width) * 100;
+    const y = ((e.clientY - rect.top) / rect.height) * 100;
+    setMousePos({ x, y });
+    setIsHovering(true);
+  };
+
+  const handleMouseLeave = () => {
+    setIsHovering(false);
+  };
+
+  return (
+    <section className="py-32 bg-white dark:bg-black relative overflow-hidden transition-colors duration-500">
+      <div className="max-w-6xl mx-auto px-6 relative z-10">
+        <div className="text-center mb-20">
+          <h2 className="text-4xl font-bold text-gray-900 dark:text-white mb-6">See Beyond the Bark</h2>
+          <p className="text-xl text-gray-600 dark:text-gray-400">Hover to reveal internal larvae movement & heat signatures.</p>
+        </div>
+        
+        <div 
+          ref={containerRef}
+          className="relative rounded-[3rem] overflow-hidden shadow-[0_20px_60px_-15px_rgba(0,0,0,0.1)] dark:shadow-2xl border-4 border-gray-100 dark:border-gray-800 bg-white dark:bg-gray-900 group min-h-[400px] cursor-crosshair"
+          onMouseMove={handleMouseMove}
+          onMouseLeave={handleMouseLeave}
+        >
+          {/* --- INTERACTIVE LENS CONTAINER --- */}
+          
+          {/* 1. Base Image (External View - 3.jpg) */}
+          <div className="absolute inset-0 w-full h-full">
+             <img src={ASSETS.xrayAlt} alt="External View" className="w-full h-full object-cover" />
+          </div>
+
+          {/* 2. X-Ray Image (Internal View - 2.jpg) - Revealed by clip-path using smoothed position */}
+          <div 
+            className="absolute inset-0 w-full h-full transition-opacity duration-300 ease-out"
+            style={{
+              opacity: isHovering ? 1 : 0,
+              clipPath: `circle(150px at ${smoothPos.x}% ${smoothPos.y}%)`
+            }}
+          >
+             <div className="w-full h-full relative">
+                <img src={ASSETS.xray} alt="Internal X-Ray" className="absolute inset-0 w-full h-full object-cover" /> 
+                
+                {/* Overlay tint for x-ray feel */}
+                <div className="absolute inset-0 bg-green-500/20 mix-blend-overlay"></div>
+                
+                {/* Scanning Grid Overlay inside the bubble */}
+                <div className="absolute inset-0" style={{backgroundImage: 'linear-gradient(rgba(0,255,0,0.2) 1px, transparent 1px), linear-gradient(90deg, rgba(0,255,0,0.2) 1px, transparent 1px)', backgroundSize: '20px 20px'}}></div>
+             </div>
+          </div>
+
+          {/* 3. Lens Ring UI - follows smoothed position */}
+          {isHovering && (
+            <div 
+              className="absolute w-[300px] h-[300px] border-2 border-green-400/50 rounded-full pointer-events-none transform -translate-x-1/2 -translate-y-1/2 shadow-[0_0_30px_rgba(74,222,128,0.3)] z-50 flex items-center justify-center"
+              style={{ left: `${smoothPos.x}%`, top: `${smoothPos.y}%` }}
+            >
+               <div className="w-2 h-2 bg-green-500 rounded-full animate-ping"></div>
+               <div className="absolute top-2 text-[10px] font-mono text-green-400 font-bold tracking-widest">SCANNING</div>
+            </div>
+          )}
+          
+          {/* Static UI Tags */}
+          <div className="absolute top-6 right-6 md:top-10 md:right-10 bg-black/40 backdrop-blur-xl text-white px-4 py-2 md:px-5 md:py-2.5 rounded-full text-xs font-bold shadow-lg flex items-center gap-2 border border-white/10 hover:bg-black/60 transition-colors cursor-default z-40">
+              <div className="w-2 h-2 bg-green-400 rounded-full shadow-[0_0_5px_green]"></div>
+              Signal Strength: Excellent
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+};
+
+const StatsSection = () => (
+  <section className="py-32 bg-green-900 dark:bg-black text-white transition-colors duration-500 relative overflow-hidden">
+    <div className="absolute inset-0 opacity-5 bg-[url('https://www.transparenttextures.com/patterns/cubes.png')]"></div>
+    <div className="absolute inset-0 bg-gradient-to-t from-black/50 to-transparent"></div>
+    
+    <div className="max-w-7xl mx-auto px-6 grid grid-cols-2 md:grid-cols-4 gap-16 text-center relative z-10">
+      {[
+        { val: "98%", label: "Accuracy", sub: "Industry Leading" }, 
+        { val: "500m", label: "Range", sub: "Mesh Network" }, 
+        { val: "0", label: "Maintenance", sub: "Solar Powered" }, 
+        { val: "24/7", label: "Monitoring", sub: "Real-time AI" }
+      ].map((stat, i) => (
+        <div key={i} className="group">
+          <div className="text-5xl md:text-8xl font-black mb-4 text-transparent bg-clip-text bg-gradient-to-b from-white to-green-300 dark:from-gray-100 dark:to-gray-600 group-hover:scale-110 transition-transform duration-300">{stat.val}</div>
+          <div className="text-sm md:text-lg font-bold uppercase tracking-[0.2em] text-green-100 mb-1">{stat.label}</div>
+          <div className="text-xs md:text-sm text-green-300/60 font-medium">{stat.sub}</div>
+        </div>
+      ))}
+    </div>
+  </section>
+);
+
+const LandingFooter = ({ showToast }) => (
+  <footer className="bg-gray-50 dark:bg-black pt-32 pb-16 border-t border-gray-200 dark:border-gray-900 transition-colors duration-500">
+    <div className="max-w-7xl mx-auto px-6 flex flex-col items-center text-center">
+      <img src={ASSETS.logo} alt="Logo" className="h-14 mb-8 opacity-80 hover:opacity-100 transition-opacity" />
+      <h3 className="text-2xl md:text-4xl font-bold text-gray-900 dark:text-white mb-8 tracking-tight">Protect Every Palm. Increase Yield.</h3>
+      <p className="max-w-md text-gray-500 dark:text-gray-400 mb-12 text-lg">Join hundreds of modern farms securing their harvest with Palm Guard's advanced early detection system.</p>
+      
+      <div className="flex flex-wrap justify-center gap-x-10 gap-y-4 mb-16">
+        {['Privacy Policy', 'Terms of Service', 'Contact Support', 'System Status', 'Developer API'].map(link => (
+            <button key={link} onClick={() => showToast(`${link} is a placeholder`, 'info')} className="text-sm font-semibold text-gray-500 dark:text-gray-500 hover:text-green-700 dark:hover:text-white transition-colors">
+                {link}
+            </button>
+        ))}
+      </div>
+      <div className="w-full h-px bg-gray-200 dark:bg-gray-900 mb-8"></div>
+      <p className="text-gray-400 dark:text-gray-600 text-sm font-medium">© 2025 Palm Guard Technologies. Designed for the Future of Agriculture.</p>
+    </div>
+  </footer>
+);
+
+// 3. DASHBOARD COMPONENTS
+
+const Sidebar = ({ currentPage, setPage, user, onLogout, isOpen, setIsOpen }) => (
+  <>
+    {/* Mobile Overlay */}
+    {isOpen && (
+      <div 
+        className="fixed inset-0 bg-black/50 backdrop-blur-sm z-40 lg:hidden"
+        onClick={() => setIsOpen(false)}
+      />
+    )}
+
+    <aside className={`
+      fixed lg:static inset-y-0 left-0 z-50 w-64 bg-green-950 dark:bg-black text-white flex flex-col transition-transform duration-300 shadow-2xl border-r border-green-900 dark:border-gray-800
+      ${isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
+    `}>
+      <div className="p-6 flex items-center gap-3 cursor-pointer mb-4" onClick={() => setPage('overview')}>
+         <div className="w-10 h-10 bg-gradient-to-br from-green-400 to-emerald-600 rounded-xl flex items-center justify-center shrink-0 shadow-lg shadow-green-900/50 transform hover:rotate-3 transition-transform">
+            <img src={ASSETS.logo} className="w-6 h-6 brightness-200 grayscale" alt="icon"/>
+         </div>
+         <span className="font-bold text-xl tracking-wide text-white">PalmGuard</span>
+         <button className="ml-auto lg:hidden" onClick={() => setIsOpen(false)}><X size={20} className="text-gray-400"/></button>
+      </div>
+
+      <nav className="flex-1 px-4 space-y-1.5 overflow-y-auto">
+        {[
+          { id: 'overview', icon: LayoutDashboard, label: 'Overview' },
+          { id: 'palms', icon: Trees, label: 'Palms Management' },
+          { id: 'alerts', icon: AlertTriangle, label: 'Alerts', badge: 3 },
+          { id: 'network', icon: Network, label: 'Mesh Network' },
+          { id: 'reports', icon: FileText, label: 'Reports' },
+        ].map((item) => (
+          <button
+            key={item.id}
+            onClick={() => { setPage(item.id); setIsOpen(false); }}
+            className={`w-full flex items-center gap-4 px-4 py-3.5 rounded-xl transition-all duration-200 group relative overflow-hidden ${
+              currentPage === item.id 
+                ? 'bg-white/10 text-white shadow-inner' 
+                : 'text-gray-400 hover:bg-white/5 hover:text-white'
+            }`}
+          >
+            {currentPage === item.id && <div className="absolute left-0 top-0 bottom-0 w-1 bg-green-500 rounded-l-full"></div>}
+            <item.icon size={20} className={`transition-transform group-hover:scale-110 ${currentPage === item.id ? 'text-green-400' : ''}`} />
+            <span className="font-medium tracking-wide text-sm">{item.label}</span>
+            {item.badge && (
+              <span className="ml-auto bg-red-500 text-white text-[10px] font-bold w-5 h-5 rounded-full flex items-center justify-center shadow-sm">
+                {item.badge}
+              </span>
+            )}
+          </button>
+        ))}
+      </nav>
+
+      <div className="p-4 border-t border-white/10">
+         <div className="flex items-center gap-3 p-3 rounded-xl bg-white/5 mb-3 border border-white/5 hover:bg-white/10 transition-colors cursor-pointer">
+            <div className="w-9 h-9 rounded-full bg-gradient-to-br from-purple-400 to-indigo-500 text-white flex items-center justify-center font-bold shadow-sm">
+              {user.initials}
+            </div>
+            <div className="hidden lg:block overflow-hidden">
+               <div className="text-sm font-semibold truncate text-white">{user.name}</div>
+               <div className="text-xs text-gray-400 truncate">{user.role}</div>
+            </div>
+         </div>
+         <button 
+          onClick={onLogout}
+          className="w-full flex items-center gap-3 px-4 py-2.5 text-gray-400 hover:text-white hover:bg-red-500/10 rounded-lg transition-colors text-sm font-medium group"
+         >
+           <LogOut size={18} className="group-hover:text-red-400 transition-colors"/>
+           <span>Sign Out</span>
+         </button>
+      </div>
+    </aside>
+  </>
+);
+
+const KpiCard = ({ title, value, sub, icon: Icon, color }) => (
+  <Card className="p-6 relative overflow-hidden border-none shadow-md hover:shadow-xl transition-all">
+    <div className="relative z-10">
+      <div className="flex justify-between items-start mb-4">
+         <div className={`p-3 rounded-2xl ${color} bg-opacity-10 dark:bg-opacity-20`}>
+            <Icon size={24} className={color.replace('bg-', 'text-').split(' ')[0]} />
+         </div>
+         {sub && <span className={`text-xs font-bold px-2 py-1 rounded-full ${sub.includes('+') ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400' : 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400'}`}>{sub}</span>}
+      </div>
+      <h3 className="text-3xl font-black text-gray-900 dark:text-white tracking-tight mb-1">{value}</h3>
+      <p className="text-sm font-medium text-gray-500 dark:text-gray-400">{title}</p>
+    </div>
+  </Card>
+);
+
+const PalmGridMap = ({ data, onSelectPalm, selectedPalm, height="h-[550px]" }) => {
+  const [viewMode, setViewMode] = useState('2d'); // 2d, 3d, map
+  const [isAddingPoint, setIsAddingPoint] = useState(false);
+  const [tempPoints, setTempPoints] = useState([]);
+  const [manualCoords, setManualCoords] = useState({ lat: '31.917632', lng: '35.589378' });
+  
+  // Interactive Map State
+  const [transform, setTransform] = useState({ x: 0, y: 0, scale: 1 });
+  const [isDragging, setIsDragging] = useState(false);
+  const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
+  const mapRef = useRef(null);
+
+  // MAP PROJECTION CONSTANTS (Calibrated for the demo area)
+  const MAP_BOUNDS = {
+    minLat: 31.9170, maxLat: 31.9200,
+    minLng: 35.5880, maxLng: 35.5920
+  };
+
+  const projectCoordinates = (lat, lng) => {
+    const y = ((MAP_BOUNDS.maxLat - lat) / (MAP_BOUNDS.maxLat - MAP_BOUNDS.minLat)) * 100;
+    const x = ((lng - MAP_BOUNDS.minLng) / (MAP_BOUNDS.maxLng - MAP_BOUNDS.minLng)) * 100;
+    return { x, y };
+  };
+
+  // --- INTERACTION HANDLERS ---
+
+  const handleWheel = (e) => {
+    if (viewMode !== 'map') return;
+    e.preventDefault();
+    const scaleAdjustment = -e.deltaY * 0.002;
+    setTransform(prev => ({
+      ...prev,
+      scale: Math.min(Math.max(prev.scale + scaleAdjustment, 1), 5) // Clamp scale 1x to 5x
+    }));
+  };
+
+  const handleMouseDown = (e) => {
+    if (viewMode !== 'map' || isAddingPoint) return; // Adding point takes precedence over drag
+    setIsDragging(true);
+    setDragStart({ x: e.clientX - transform.x, y: e.clientY - transform.y });
+  };
+
+  const handleMouseMove = (e) => {
+    if (!isDragging || viewMode !== 'map') return;
+    e.preventDefault();
+    setTransform(prev => ({
+      ...prev,
+      x: e.clientX - dragStart.x,
+      y: e.clientY - dragStart.y
+    }));
+  };
+
+  const handleMouseUp = () => {
+    setIsDragging(false);
+  };
+
+  const handleZoomIn = () => setTransform(p => ({ ...p, scale: Math.min(p.scale + 0.5, 5) }));
+  const handleZoomOut = () => setTransform(p => ({ ...p, scale: Math.max(p.scale - 0.5, 1) }));
+
+  // --- CLICK & ADD POINT HANDLERS ---
+
+  const handleMapClick = (e) => {
+    if (!isAddingPoint || viewMode !== 'map') return;
+    
+    // Calculate coordinates relative to the image, accounting for zoom/pan
+    const rect = e.currentTarget.getBoundingClientRect(); // Using currentTarget (inner div)
+    const x = ((e.clientX - rect.left) / rect.width) * 100;
+    const y = ((e.clientY - rect.top) / rect.height) * 100;
+    
+    // Reverse project for display label (approximate)
+    const lat = MAP_BOUNDS.maxLat - (y / 100) * (MAP_BOUNDS.maxLat - MAP_BOUNDS.minLat);
+    const lng = MAP_BOUNDS.minLng + (x / 100) * (MAP_BOUNDS.maxLng - MAP_BOUNDS.minLng);
+
+    const newPalm = {
+      id: `M-${Date.now().toString().slice(-4)}`,
+      status: 'healthy',
+      x, y,
+      lat, lng,
+      isManual: true
+    };
+
+    setTempPoints(prev => [...prev, newPalm]);
+    setIsAddingPoint(false);
+    onSelectPalm(newPalm);
+  };
+
+  const handleManualAdd = () => {
+     const lat = parseFloat(manualCoords.lat);
+     const lng = parseFloat(manualCoords.lng);
+     
+     if(!lat || !lng) return;
+
+     const { x, y } = projectCoordinates(lat, lng);
+
+     const newPalm = {
+      id: `M-${Date.now().toString().slice(-4)}`,
+      status: 'healthy',
+      x, y,
+      lat, lng,
+      isManual: true
+    };
+
+     setTempPoints(prev => [...prev, newPalm]);
+     setIsAddingPoint(false);
+     onSelectPalm(newPalm);
+  };
+
+  return (
+    <Card className={`p-0 ${height} flex flex-col overflow-hidden relative border-0 shadow-lg`}>
+      {/* Control Bar */}
+      <div className="absolute top-5 left-5 right-5 z-30 flex justify-between items-start pointer-events-none">
+        <div className="bg-white/90 dark:bg-black/80 backdrop-blur-xl p-3 md:p-4 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-800 pointer-events-auto flex items-center gap-3 md:gap-4">
+           <div className="bg-green-100 dark:bg-green-900/30 p-2 rounded-lg text-green-600 dark:text-green-400">
+              <MapPin size={18} />
+           </div>
+           <div>
+             <h3 className="font-bold text-gray-900 dark:text-white text-xs md:text-sm">Farm Digital Twin</h3>
+             <div className="text-[10px] md:text-xs text-gray-500 dark:text-gray-400 font-mono mt-0.5">
+                {viewMode === 'map' ? 'SATELLITE FEED' : viewMode === '3d' ? 'ISOMETRIC VIEW' : 'GRID TOPOLOGY'}
+             </div>
+           </div>
+        </div>
+        
+        <div className="flex gap-2 pointer-events-auto bg-white/90 dark:bg-black/80 backdrop-blur-xl p-1.5 rounded-xl border border-gray-200 dark:border-gray-800 shadow-sm">
+            <button 
+              onClick={() => setViewMode('2d')}
+              className={`p-2.5 rounded-lg transition-all ${viewMode === '2d' ? 'bg-green-600 text-white shadow-md' : 'text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800'}`}
+              title="2D Grid"
+            >
+              <Network size={18} />
+            </button>
+            <button 
+              onClick={() => setViewMode('3d')}
+              className={`p-2.5 rounded-lg transition-all ${viewMode === '3d' ? 'bg-green-600 text-white shadow-md' : 'text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800'}`}
+              title="3D Isometric"
+            >
+              <Box size={18} />
+            </button>
+            <button 
+              onClick={() => setViewMode('map')}
+              className={`p-2.5 rounded-lg transition-all ${viewMode === 'map' ? 'bg-green-600 text-white shadow-md' : 'text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800'}`}
+              title="Real Map"
+            >
+              <Globe size={18} />
+            </button>
+        </div>
+      </div>
+      
+      {/* Zoom Controls (Map Mode Only) */}
+      {viewMode === 'map' && (
+        <div className="absolute bottom-24 right-5 z-30 flex flex-col gap-2 pointer-events-auto">
+           <button onClick={handleZoomIn} className="p-2 bg-white dark:bg-black border border-gray-200 dark:border-gray-800 rounded-lg shadow-lg hover:bg-gray-50 dark:hover:bg-gray-900 text-gray-700 dark:text-gray-200">
+              <Plus size={20} />
+           </button>
+           <button onClick={handleZoomOut} className="p-2 bg-white dark:bg-black border border-gray-200 dark:border-gray-800 rounded-lg shadow-lg hover:bg-gray-50 dark:hover:bg-gray-900 text-gray-700 dark:text-gray-200">
+              <Minus size={20} />
+           </button>
+        </div>
+      )}
+
+      {/* Add Point Controls (Map Mode Only) */}
+      {viewMode === 'map' && (
+        <div className="absolute bottom-5 left-5 z-30 pointer-events-auto flex flex-col gap-3 items-start">
+           {/* Input Panel */}
+           {isAddingPoint && (
+             <div className="bg-white/90 dark:bg-black/90 backdrop-blur-xl p-4 rounded-2xl shadow-xl border border-gray-200 dark:border-gray-800 w-64 animate-fade-in-up">
+                <h4 className="text-xs font-bold uppercase tracking-wider mb-3 text-gray-500">New Sensor Coordinates</h4>
+                <div className="space-y-2 mb-3">
+                   <div>
+                      <label className="text-[10px] font-bold text-gray-400 block mb-1">LATITUDE</label>
+                      <input 
+                        type="text" 
+                        value={manualCoords.lat}
+                        onChange={(e) => setManualCoords(p => ({...p, lat: e.target.value}))}
+                        className="w-full bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg px-2 py-1.5 text-xs font-mono"
+                      />
+                   </div>
+                   <div>
+                      <label className="text-[10px] font-bold text-gray-400 block mb-1">LONGITUDE</label>
+                      <input 
+                        type="text" 
+                        value={manualCoords.lng}
+                        onChange={(e) => setManualCoords(p => ({...p, lng: e.target.value}))}
+                        className="w-full bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg px-2 py-1.5 text-xs font-mono"
+                      />
+                   </div>
+                </div>
+                <div className="flex gap-2">
+                   <button onClick={handleManualAdd} className="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-1.5 rounded-lg text-xs font-bold shadow-lg">Plot</button>
+                   <button onClick={() => setIsAddingPoint(false)} className="flex-1 bg-gray-200 dark:bg-gray-800 hover:bg-gray-300 dark:hover:bg-gray-700 text-gray-600 dark:text-gray-300 py-1.5 rounded-lg text-xs font-bold">Cancel</button>
+                </div>
+                <div className="mt-2 text-[10px] text-center text-gray-400">Or click anywhere on map</div>
+             </div>
+           )}
+
+           <button 
+             onClick={() => setIsAddingPoint(!isAddingPoint)}
+             className={`flex items-center gap-2 px-4 py-3 rounded-xl font-bold shadow-lg transition-all ${isAddingPoint ? 'bg-blue-600 text-white' : 'bg-white text-gray-900 hover:bg-gray-50'}`}
+           >
+             {isAddingPoint ? <Navigation size={18} /> : <Plus size={18} />}
+             {isAddingPoint ? 'Mode Active' : 'Add Sensor'}
+           </button>
+        </div>
+      )}
+
+      {/* Main View Area */}
+      <div 
+        className={`flex-1 relative overflow-hidden transition-colors duration-500 ${viewMode === 'map' ? 'bg-[#1a1a1a]' : 'bg-gray-50 dark:bg-gray-950'}`}
+        onWheel={handleWheel}
+        onMouseDown={handleMouseDown}
+        onMouseMove={handleMouseMove}
+        onMouseUp={handleMouseUp}
+        onMouseLeave={handleMouseUp}
+      >
+        
+        {/* --- MAP VIEW --- */}
+        {viewMode === 'map' && (
+           <div 
+             className={`absolute top-0 left-0 w-full h-full origin-top-left transition-transform duration-300 ease-out ${isAddingPoint ? 'cursor-crosshair' : isDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
+             style={{ transform: `translate(${transform.x}px, ${transform.y}px) scale(${transform.scale})` }}
+             onClick={handleMapClick}
+           >
+              {/* Satellite Background */}
+              <div className="absolute inset-0 w-full h-full" style={{
+                  backgroundImage: `url('${ASSETS.satelliteMap}')`,
+                  backgroundSize: 'cover',
+                  backgroundPosition: 'center',
+                  filter: 'saturate(1.1) contrast(1.1)' // Enhanced for visibility
+              }}></div>
+              
+              {/* Overlay Grid Lines for Context (optional) */}
+              <div className="absolute inset-0 opacity-10 pointer-events-none" style={{backgroundImage: 'linear-gradient(rgba(255,255,255,0.3) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.3) 1px, transparent 1px)', backgroundSize: '100px 100px'}}></div>
+
+              {/* NOTE: "no points should be their" requirement.
+                  We purposefully DO NOT render the `data.map` (generated grid) here. 
+                  Only `tempPoints` (User Added Points) are rendered.
+              */}
+
+              {/* User Added Points */}
+              {tempPoints.map(p => (
+                 <div 
+                    key={p.id}
+                    className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center group z-30 cursor-pointer"
+                    style={{ left: `${p.x}%`, top: `${p.y}%` }}
+                    onClick={(e) => { e.stopPropagation(); onSelectPalm(p); }}
+                 >
+                    <div className="relative">
+                        {/* Selected State Ring */}
+                        {selectedPalm?.id === p.id && (
+                           <div className="absolute -inset-6 border-2 border-blue-400 rounded-full animate-ping opacity-50"></div>
+                        )}
+                        <div className={`w-4 h-4 rounded-full border-2 border-white shadow-[0_0_15px_rgba(37,99,235,0.6)] z-20 ${selectedPalm?.id === p.id ? 'bg-blue-500 scale-125' : 'bg-green-500 hover:scale-110'} transition-all`}></div>
+                    </div>
+                    <div className="w-0.5 h-4 bg-white/30"></div>
+                    <div className="bg-white/90 backdrop-blur-md text-gray-900 text-[10px] font-bold px-2 py-1 rounded shadow-xl -mt-1 border border-white/50 whitespace-nowrap">
+                       {p.id}
+                    </div>
+                 </div>
+              ))}
+           </div>
+        )}
+        
+        {/* --- 2D & 3D GRID VIEWS --- */}
+        {(viewMode === '2d' || viewMode === '3d') && (
+           <div className="w-full h-full p-4 md:p-12 relative flex items-center justify-center perspective-container">
+              {/* Grid Background */}
+              <div className="absolute inset-0 opacity-[0.03] dark:opacity-[0.05] pointer-events-none" style={{backgroundImage: 'radial-gradient(#000 1px, transparent 1px)', backgroundSize: '20px 20px'}}></div>
+
+              <div className={`relative w-full max-w-3xl aspect-square transition-all duration-700 transform-style-3d ${viewMode === '3d' ? 'rotate-x-60 rotate-z-45 scale-75' : ''}`}>
+                  {/* Connection Lines */}
+                  <svg className="absolute inset-0 w-full h-full pointer-events-none z-0 overflow-visible">
+                      {data.map(palm => 
+                          palm.connections.map(targetIdx => {
+                              const target = data[targetIdx];
+                              if(!target) return null;
+                              const x1 = (palm.x / 9) * 100;
+                              const y1 = (palm.y / 7) * 100;
+                              const x2 = (target.x / 9) * 100;
+                              const y2 = (target.y / 7) * 100;
+                              
+                              return (
+                                  <line 
+                                      key={`${palm.id}-${target.id}`}
+                                      x1={`${x1}%`} y1={`${y1}%`}
+                                      x2={`${x2}%`} y2={`${y2}%`}
+                                      stroke="currentColor"
+                                      className="text-gray-200 dark:text-gray-800 transition-all duration-500"
+                                      strokeWidth={viewMode === '3d' ? 0.5 : 1.5}
+                                      style={{opacity: viewMode === '3d' ? 0.4 : 1}}
+                                  />
+                              );
+                          })
+                      )}
+                  </svg>
+
+                  {/* Nodes */}
+                  <div className="absolute inset-0 grid grid-cols-10 grid-rows-8 gap-0 z-10 transform-style-3d">
+                      {data.map((palm) => (
+                          <div key={palm.id} className="relative flex items-center justify-center group transform-style-3d">
+                              {/* 3D Stem for Iso View */}
+                              {viewMode === '3d' && (
+                                 <div 
+                                   className={`absolute bottom-1/2 w-0.5 bg-current transition-all duration-500 ${palm.status === 'critical' ? 'h-12 text-red-500' : palm.status === 'risk' ? 'h-6 text-orange-500' : 'h-3 text-green-500/50'}`}
+                                   style={{transform: 'rotateX(-90deg) translateY(-50%)'}}
+                                 ></div>
+                              )}
+
+                              <button
+                                  onClick={() => onSelectPalm(palm)}
+                                  className={`
+                                      w-3 h-3 md:w-3.5 md:h-3.5 rounded-full transition-all duration-300 transform relative z-20
+                                      ${viewMode === '3d' ? 'shadow-none' : 'shadow-sm'}
+                                      ${palm.status === 'healthy' ? 'bg-green-500 hover:bg-green-400 hover:scale-150' : ''}
+                                      ${palm.status === 'risk' ? 'bg-orange-500 hover:bg-orange-400 ring-4 ring-orange-500/20 hover:scale-150' : ''}
+                                      ${palm.status === 'critical' ? 'bg-red-500 hover:bg-red-400 ring-4 ring-red-500/30 animate-pulse scale-125' : ''}
+                                      ${selectedPalm?.id === palm.id ? 'ring-4 ring-blue-500 ring-offset-2 dark:ring-offset-gray-900 scale-150 z-30 bg-blue-500' : ''}
+                                  `}
+                                  style={{
+                                    transform: viewMode === '3d' 
+                                      ? `translateZ(${palm.status === 'critical' ? '50px' : palm.status === 'risk' ? '25px' : '10px'}) scale(${viewMode === '3d' ? 1.5 : 1})` 
+                                      : ''
+                                  }}
+                              >
+                              </button>
+                          </div>
+                      ))}
+                  </div>
+              </div>
+           </div>
+        )}
+      </div>
+    </Card>
+  );
+};
+
+const PalmDetailDrawer = ({ palm, onClose, showToast }) => {
+  if (!palm) return null;
+
+  return (
+    <div className="fixed inset-y-0 right-0 w-full md:w-[480px] bg-white dark:bg-gray-900 shadow-2xl z-50 p-0 overflow-y-auto border-l border-gray-100 dark:border-gray-800 animate-slide-in-right transition-colors duration-300">
+      {/* Header */}
+      <div className="sticky top-0 bg-white/90 dark:bg-gray-900/90 backdrop-blur-md px-6 py-5 border-b border-gray-100 dark:border-gray-800 z-20 flex justify-between items-start">
+        <div>
+           <div className="flex items-center gap-3 mb-1.5">
+             <h2 className="text-2xl font-bold text-gray-900 dark:text-white">{palm.id}</h2>
+             <Badge type={palm.status === 'critical' ? 'critical' : palm.status === 'risk' ? 'warning' : 'success'} text={palm.status} />
+           </div>
+           <p className="text-sm font-medium text-gray-500 dark:text-gray-400 flex items-center gap-1.5"><MapPin size={14}/> Al-Qassim Block A • Row {palm.y + 1 || '-'}</p>
+        </div>
+        <button onClick={onClose} className="p-2 bg-gray-50 dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-full transition-colors text-gray-500 dark:text-gray-400"><X size={20}/></button>
+      </div>
+
+      <div className="p-6 space-y-8">
+        {/* Image Preview */}
+        <div className="h-64 rounded-3xl bg-gray-100 dark:bg-gray-800 overflow-hidden relative group border border-gray-200 dark:border-gray-700 shadow-sm">
+           <img src={ASSETS.xray} className="w-full h-full object-cover opacity-90 transition-transform duration-700 group-hover:scale-105" alt="Internal view"/>
+           <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent flex items-end p-6">
+               <div className="flex justify-between w-full items-center">
+                  <div className="flex items-center gap-2">
+                      <div className="h-6 w-6 rounded-full bg-red-500/20 flex items-center justify-center backdrop-blur-md border border-red-500/50">
+                          <div className="w-2 h-2 bg-red-500 rounded-full animate-pulse"></div>
+                      </div>
+                      <span className="text-white text-xs font-bold tracking-wide">LIVE FEED</span>
+                  </div>
+               </div>
+           </div>
+        </div>
+
+        {/* Stats */}
+        <div className={`p-6 rounded-3xl border ${palm.status === 'critical' ? 'bg-red-50 border-red-100 dark:bg-red-950/30 dark:border-red-900/50' : 'bg-green-50 border-green-100 dark:bg-green-950/30 dark:border-green-900/50'}`}>
+            <div className="flex justify-between items-center mb-4">
+                <div className="flex items-center gap-2">
+                    <ShieldCheck size={18} className={palm.status === 'critical' ? 'text-red-600' : 'text-green-600'} />
+                    <span className={`text-sm font-bold uppercase tracking-wide ${palm.status === 'critical' ? 'text-red-800 dark:text-red-400' : 'text-green-800 dark:text-green-400'}`}>Health Score</span>
+                </div>
+                <span className={`text-3xl font-black ${palm.status === 'critical' ? 'text-red-600 dark:text-red-400' : 'text-green-600 dark:text-green-400'}`}>
+                    {palm.status === 'critical' ? '8%' : '96%'}
+                </span>
+            </div>
+            <div className="w-full bg-white/60 dark:bg-black/40 rounded-full h-4 mb-4 overflow-hidden p-1">
+                <div 
+                   className={`h-full rounded-full transition-all duration-1000 ease-out ${palm.status === 'critical' ? 'bg-gradient-to-r from-red-500 to-orange-500' : 'bg-gradient-to-r from-green-500 to-emerald-500'}`} 
+                   style={{width: palm.status === 'critical' ? '8%' : '96%'}}
+                ></div>
+            </div>
+            <p className="text-sm font-medium leading-relaxed opacity-90 dark:text-gray-300">
+                {palm.status === 'critical' ? '⚠️ Critical: Acoustic pattern matches Red Palm Weevil larvae chewing. Immediate action advised.' : '✅ Stable: No abnormal vibrations or temperature fluctuations detected in the last 30 days.'}
+            </p>
+         </div>
+
+         <div className="pt-4 space-y-3 sticky bottom-0 bg-white/95 dark:bg-gray-900/95 backdrop-blur-sm pb-6 border-t border-gray-100 dark:border-gray-800">
+            <button 
+              onClick={() => showToast(`Inspector Dispatched to ${palm.id}`, 'success')}
+              className="w-full py-4 bg-green-600 hover:bg-green-700 text-white rounded-2xl font-bold shadow-lg shadow-green-600/20 transition-all hover:shadow-green-600/40 flex items-center justify-center gap-2 active:scale-95 transform"
+            >
+                <User size={20} /> Dispatch Inspector
+            </button>
+         </div>
+      </div>
+    </div>
+  );
+};
+
+const AIAssistant = () => {
+  const [isOpen, setIsOpen] = useState(false);
+  const [messages, setMessages] = useState([
+    { role: 'ai', text: 'Hello! I am your PalmGuard AI Assistant. How can I help you today?' }
+  ]);
+  const [input, setInput] = useState('');
+
+  const handleSend = () => {
+    if (!input.trim()) return;
+    setMessages([...messages, { role: 'user', text: input }]);
+    setTimeout(() => {
+      setMessages(prev => [...prev, { role: 'ai', text: "I'm a demo bot. I can't actually process requests yet, but in a real app, I'd analyze your farm data!" }]);
+    }, 1000);
+    setInput('');
+  };
+
+  return (
+    <div className="fixed bottom-6 right-6 z-40">
+      {isOpen ? (
+        <div className="bg-white dark:bg-gray-900 rounded-2xl shadow-2xl border border-gray-200 dark:border-gray-800 w-80 md:w-96 flex flex-col overflow-hidden animate-fade-in-up">
+          <div className="bg-green-600 p-4 flex justify-between items-center text-white">
+            <div className="flex items-center gap-2">
+              <div className="p-1.5 bg-white/20 rounded-lg">
+                 <MessageSquare size={18} />
+              </div>
+              <span className="font-bold">PalmGuard AI</span>
+            </div>
+            <button onClick={() => setIsOpen(false)} className="hover:bg-white/20 p-1 rounded-lg transition-colors"><X size={18} /></button>
+          </div>
+          <div className="h-80 overflow-y-auto p-4 space-y-4 bg-gray-50 dark:bg-black/50">
+            {messages.map((msg, i) => (
+              <div key={i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                <div className={`max-w-[80%] p-3 rounded-2xl text-sm ${msg.role === 'user' ? 'bg-green-600 text-white rounded-tr-none' : 'bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-800 dark:text-gray-200 rounded-tl-none'}`}>
+                  {msg.text}
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="p-3 border-t border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 flex gap-2">
+            <input 
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && handleSend()}
+              placeholder="Ask anything..." 
+              className="flex-1 bg-gray-100 dark:bg-gray-800 border-none rounded-xl px-4 py-2 text-sm focus:ring-2 focus:ring-green-500 outline-none text-gray-900 dark:text-white"
+            />
+            <button onClick={handleSend} className="p-2 bg-green-600 text-white rounded-xl hover:bg-green-700 transition-colors">
+              <Send size={18} />
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button 
+          onClick={() => setIsOpen(true)}
+          className="w-14 h-14 bg-green-600 hover:bg-green-700 text-white rounded-full shadow-2xl flex items-center justify-center transition-all hover:scale-110 active:scale-95"
+        >
+          <MessageSquare size={24} />
+        </button>
+      )}
+    </div>
+  );
+};
+
+const PalmsPage = ({ onSelectPalm }) => {
+  const [searchTerm, setSearchTerm] = useState('');
+  
+  const filteredPalms = PALM_GRID_DATA.filter(p => 
+    p.id.toLowerCase().includes(searchTerm.toLowerCase()) || 
+    p.status.toLowerCase().includes(searchTerm.toLowerCase())
+  );
+
+  return (
+    <div className="space-y-6 animate-fade-in-up">
+      <div className="flex flex-col md:flex-row gap-4 justify-between items-center">
+        <div className="relative w-full md:w-96">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={20} />
+          <input 
+            type="text" 
+            placeholder="Search palm ID or status..." 
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            className="w-full pl-10 pr-4 py-3 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-green-500 dark:text-white shadow-sm"
+          />
+        </div>
+        <div className="flex gap-2 w-full md:w-auto">
+          <button className="flex-1 md:flex-none px-4 py-2.5 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl text-gray-600 dark:text-gray-300 font-medium hover:bg-gray-50 dark:hover:bg-gray-800 flex items-center justify-center gap-2 shadow-sm">
+             <Filter size={18} /> Filter
+          </button>
+          <button className="flex-1 md:flex-none px-4 py-2.5 bg-green-600 text-white rounded-xl font-medium hover:bg-green-700 flex items-center justify-center gap-2 shadow-sm">
+             <Download size={18} /> Export
+          </button>
+        </div>
+      </div>
+
+      <Card className="overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-gray-50 dark:bg-gray-800/50 border-b border-gray-100 dark:border-gray-800 text-xs uppercase tracking-wider text-gray-500 dark:text-gray-400 font-semibold">
+                <th className="p-4 md:p-6 rounded-tl-2xl">Palm ID</th>
+                <th className="p-4 md:p-6">Location</th>
+                <th className="p-4 md:p-6">Status</th>
+                <th className="p-4 md:p-6">Last Scan</th>
+                <th className="p-4 md:p-6 rounded-tr-2xl text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
+              {filteredPalms.slice(0, 10).map((palm) => (
+                <tr key={palm.id} onClick={() => onSelectPalm(palm)} className="hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors cursor-pointer group text-sm md:text-base">
+                  <td className="p-4 md:p-6 font-bold text-gray-900 dark:text-white">{palm.id}</td>
+                  <td className="p-4 md:p-6 text-gray-500 dark:text-gray-400">Block A • R{palm.y + 1}</td>
+                  <td className="p-4 md:p-6">
+                    <Badge type={palm.status === 'critical' ? 'critical' : palm.status === 'risk' ? 'warning' : 'success'} text={palm.status} />
+                  </td>
+                  <td className="p-4 md:p-6 text-gray-500 dark:text-gray-400 font-mono text-xs">2m ago</td>
+                  <td className="p-4 md:p-6 text-right">
+                     <button className="p-2 hover:bg-gray-200 dark:hover:bg-gray-700 rounded-lg transition-colors text-gray-400 hover:text-gray-900 dark:hover:text-white">
+                        <MoreHorizontal size={18} />
+                     </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {filteredPalms.length === 0 && (
+           <div className="p-12 text-center text-gray-400 dark:text-gray-500">
+              No palms found matching "{searchTerm}"
+           </div>
+        )}
+      </Card>
+    </div>
+  );
+};
+
+const ReportsPage = ({ showToast }) => (
+  <div className="space-y-6 animate-fade-in-up">
+    <div className="flex justify-between items-center">
+       <h2 className="text-2xl font-bold text-gray-900 dark:text-white">Generated Reports</h2>
+       <button onClick={() => showToast('Generating new report...', 'info')} className="px-4 py-2.5 bg-green-600 hover:bg-green-700 text-white rounded-xl font-bold shadow-lg flex items-center gap-2 text-sm">
+          <RefreshCw size={18} /> Generate New
+       </button>
+    </div>
+
+    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+       {REPORTS_DATA.map((report, i) => (
+          <Card key={report.id} className={`p-6 flex flex-col items-start gap-4 hover:border-green-500/30 transition-colors group animate-fade-in-up delay-${(i+1)*100}`}>
+             <div className="p-3 rounded-xl bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 group-hover:bg-green-100 dark:group-hover:bg-green-900/20 group-hover:text-green-600 dark:group-hover:text-green-400 transition-colors">
+                <FileText size={24} />
+             </div>
+             <div>
+                <h3 className="font-bold text-lg text-gray-900 dark:text-white mb-1">{report.name}</h3>
+                <div className="text-sm text-gray-500 dark:text-gray-400 flex items-center gap-2">
+                   <Calendar size={14} /> {report.date} • {report.size}
+                </div>
+             </div>
+             <button onClick={() => showToast(`Downloading ${report.name}...`, 'success')} className="mt-auto w-full py-2.5 border border-gray-200 dark:border-gray-700 rounded-xl font-bold text-sm text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors flex items-center justify-center gap-2">
+                <Download size={16} /> Download {report.type}
+             </button>
+          </Card>
+       ))}
+    </div>
+  </div>
+);
+
+// --- MAIN APP COMPONENT ---
+
+export default function App() {
+  const [currentView, setCurrentView] = useState('landing'); 
+  const [selectedPalm, setSelectedPalm] = useState(null);
+  const [dashboardPage, setDashboardPage] = useState('overview');
+  const [darkMode, setDarkMode] = useState(true); // Restored to true
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const { toasts, addToast } = useToast();
+
+  const toggleTheme = () => {
+    setDarkMode(!darkMode);
+  };
+
+  const handleLogin = () => {
+      window.scrollTo(0,0);
+      addToast('Welcome back, Abdalrahman!', 'success');
+      setCurrentView('dashboard');
+  };
+
+  const handleLogout = () => {
+      setCurrentView('landing');
+      setSelectedPalm(null);
+      setDashboardPage('overview');
+      setIsSidebarOpen(false);
+      window.scrollTo(0,0);
+      addToast('Logged out successfully', 'info');
+  };
+
+  const handleAlertClick = (palmId) => {
+    const palm = PALM_GRID_DATA.find(p => p.id === palmId);
+    if(palm) {
+      setSelectedPalm(palm);
+    } else {
+      addToast(`Palm ${palmId} details not available`, 'warning');
+    }
+  };
+
+  return (
+    <div className={`${darkMode ? 'dark' : ''}`}>
+      <div className="min-h-screen font-sans bg-[#FAFAFA] dark:bg-black text-gray-900 dark:text-gray-100 transition-colors duration-500 scroll-smooth relative">
+         {/* Global Subtle Dot Pattern for Light Mode */}
+         <div className="absolute inset-0 opacity-[0.3] dark:opacity-0 pointer-events-none z-0" style={{backgroundImage: 'radial-gradient(#cbd5e1 1px, transparent 1px)', backgroundSize: '20px 20px'}}></div>
+        
+        {currentView === 'landing' ? (
+          <div className="relative z-10">
+            <LandingHeader onLogin={handleLogin} isDark={darkMode} toggleTheme={toggleTheme} />
+            <main>
+              <HeroSection onLogin={handleLogin} />
+              <ComparisonSection />
+              <HowItWorksSection />
+              <XRaySection />
+              <StatsSection />
+              
+              <section id="dashboard-preview" className="py-32 bg-white dark:bg-gray-900 text-center transition-colors duration-500 relative overflow-hidden">
+                 <div className="max-w-6xl mx-auto px-6 relative z-10">
+                     <h2 className="text-4xl md:text-5xl font-bold mb-6 text-gray-900 dark:text-white tracking-tight">Powerful Insights. Simple Dashboard.</h2>
+                     <p className="text-xl text-gray-500 dark:text-gray-400 mb-16 max-w-2xl mx-auto font-medium">Manage thousands of trees from a single pane of glass. Zero clutter, maximum control.</p>
+                     
+                     <div className="rounded-[2.5rem] shadow-2xl overflow-hidden border-8 border-gray-100 dark:border-gray-800 relative group cursor-pointer bg-gray-50 dark:bg-gray-800 transform transition-all hover:scale-[1.02] duration-500" onClick={handleLogin}>
+                         <div className="absolute inset-0 bg-green-900/0 group-hover:bg-green-900/10 transition-colors z-20 flex items-center justify-center backdrop-blur-[0px] group-hover:backdrop-blur-[2px]">
+                             <button className="bg-white text-green-800 px-10 py-5 rounded-full font-bold text-lg shadow-2xl opacity-0 group-hover:opacity-100 transform translate-y-4 group-hover:translate-y-0 transition-all duration-300">
+                                 View Live Demo
+                             </button>
+                         </div>
+                         <div className="p-8 min-h-[300px] md:min-h-[500px] opacity-80 group-hover:opacity-100 transition-opacity">
+                             <div className="flex gap-8 h-full">
+                                 <div className="w-64 bg-white dark:bg-gray-900 rounded-3xl h-full hidden md:block shadow-sm"></div>
+                                 <div className="flex-1 space-y-8">
+                                     <div className="h-24 bg-white dark:bg-gray-900 rounded-3xl w-full shadow-sm"></div>
+                                     <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+                                         <div className="h-40 bg-white dark:bg-gray-900 rounded-3xl shadow-sm"></div>
+                                         <div className="h-40 bg-white dark:bg-gray-900 rounded-3xl shadow-sm hidden md:block"></div>
+                                         <div className="h-40 bg-white dark:bg-gray-900 rounded-3xl shadow-sm hidden md:block"></div>
+                                     </div>
+                                     <div className="h-80 bg-white dark:bg-gray-900 rounded-3xl flex items-center justify-center text-gray-300 dark:text-gray-700 shadow-sm border border-dashed border-gray-200 dark:border-gray-700">
+                                         <span className="font-bold text-lg">Interactive Map Preview</span>
+                                     </div>
+                                 </div>
+                             </div>
+                         </div>
+                     </div>
+                 </div>
+              </section>
+
+              <section className="py-32 bg-gradient-to-b from-green-50 to-white dark:from-gray-900 dark:to-black text-center transition-colors duration-500">
+                  <div className="max-w-3xl mx-auto px-6">
+                      <h2 className="text-5xl md:text-6xl font-bold mb-10 text-gray-900 dark:text-white tracking-tighter">Ready to secure your harvest?</h2>
+                      <button onClick={handleLogin} className="px-12 py-6 bg-green-600 text-white rounded-full font-bold text-xl hover:bg-green-700 shadow-xl shadow-green-600/20 transition-all hover:scale-105 active:scale-95">
+                          Get Started Now
+                      </button>
+                      <p className="mt-10 text-sm font-bold text-gray-400 dark:text-gray-500 uppercase tracking-widest">Free pilot program available for farms over 1,000 palms</p>
+                  </div>
+              </section>
+            </main>
+            <LandingFooter showToast={addToast} />
+          </div>
+        ) : (
+          <div className="flex h-screen overflow-hidden text-gray-900 dark:text-gray-100 bg-[#FAFAFA] dark:bg-black relative z-10">
+            <Sidebar 
+               currentPage={dashboardPage} 
+               setPage={setDashboardPage} 
+               user={{name: 'Abdalrahman Alhaymouni', role: 'Farm Manager', initials: 'AA'}} 
+               onLogout={handleLogout}
+               isOpen={isSidebarOpen}
+               setIsOpen={setIsSidebarOpen}
+            />
+            
+            <div className="flex-1 flex flex-col min-w-0 transition-all duration-300">
+              <header className="bg-white/80 dark:bg-gray-900/80 backdrop-blur-xl h-20 border-b border-gray-200 dark:border-gray-800 flex items-center justify-between px-6 lg:px-8 sticky top-0 z-30 transition-colors duration-300 animate-fade-in-up">
+                 <div className="flex items-center gap-4 lg:gap-5">
+                    <button onClick={() => setIsSidebarOpen(true)} className="lg:hidden p-2 -ml-2 text-gray-600 dark:text-gray-300">
+                        <Menu size={24} />
+                    </button>
+                    <h1 className="font-bold text-xl md:text-2xl capitalize text-gray-900 dark:text-white tracking-tight">{dashboardPage}</h1>
+                    <div className="hidden md:flex h-8 w-px bg-gray-200 dark:bg-gray-800 mx-2"></div>
+                    <div className="hidden md:flex items-center gap-2 text-sm font-medium text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 px-4 py-2 rounded-xl hover:bg-gray-200 dark:hover:bg-gray-700 cursor-pointer transition-colors" onClick={() => addToast('Farm Selection coming soon', 'info')}>
+                       <span>Al-Qassim Farm Block A</span>
+                       <ChevronDown size={16} />
+                    </div>
+                 </div>
+                 
+                 <div className="flex items-center gap-3 md:gap-5">
+                    <DarkModeToggle isDark={darkMode} toggle={toggleTheme} />
+                    <div className="relative group cursor-pointer p-2 md:p-2.5 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors" onClick={() => setDashboardPage('alerts')}>
+                       <Bell size={20} className="text-gray-500 dark:text-gray-400 group-hover:text-green-600 dark:group-hover:text-green-400 transition-colors" />
+                       <span className="absolute top-1.5 right-1.5 md:top-2 md:right-2.5 w-2 h-2 bg-red-500 rounded-full border-2 border-white dark:border-gray-900"></span>
+                    </div>
+                    <div className="w-8 h-8 md:w-10 md:h-10 rounded-full bg-gradient-to-br from-gray-200 to-gray-300 dark:from-gray-700 dark:to-gray-800 overflow-hidden border border-gray-200 dark:border-gray-600 cursor-pointer shadow-sm" onClick={() => addToast('User Profile', 'info')}>
+                        <User className="w-full h-full p-1.5 md:p-2 text-gray-600 dark:text-gray-300" />
+                    </div>
+                 </div>
+              </header>
+
+              <main className="flex-1 overflow-y-auto p-4 md:p-8 max-w-[1600px] mx-auto w-full space-y-6 md:space-y-8">
+                 {/* KPI Row */}
+                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6">
+                    <div className="animate-fade-in-up delay-100"><KpiCard title="Total Palms" value={FARM_STATS.totalPalms.toLocaleString()} icon={Trees} color="bg-green-50 text-green-700 dark:bg-green-900/20 dark:text-green-400" /></div>
+                    <div className="animate-fade-in-up delay-200"><KpiCard title="Critical Risk" value={FARM_STATS.critical} sub="+1 from yesterday" icon={AlertTriangle} color="bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-400" /></div>
+                    <div className="animate-fade-in-up delay-300"><KpiCard title="Avg Health Score" value={`${100 - FARM_STATS.avgRisk}%`} sub="Stable" icon={ShieldCheck} color="bg-blue-50 text-blue-700 dark:bg-blue-900/20 dark:text-blue-400" /></div>
+                    <div className="animate-fade-in-up delay-400"><KpiCard title="Sensors Online" value={`${FARM_STATS.online}%`} icon={Signal} color="bg-purple-50 text-purple-700 dark:bg-purple-900/20 dark:text-purple-400" /></div>
+                 </div>
+
+                 {/* CONTENT SWITCHER */}
+                 {dashboardPage === 'overview' && (
+                    <>
+                       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 md:gap-8 animate-fade-in-up delay-500">
+                          <div className="xl:col-span-2">
+                             {/* ADVANCED MAP COMPONENT */}
+                             <PalmGridMap data={PALM_GRID_DATA} onSelectPalm={setSelectedPalm} selectedPalm={selectedPalm} height="h-[600px] md:h-[700px]" />
+                          </div>
+                          <div className="space-y-6 md:space-y-8">
+                             <Card className="p-4 md:p-6 h-[600px] overflow-hidden flex flex-col">
+                                <div className="flex justify-between items-center mb-4 md:mb-6">
+                                    <h3 className="font-bold text-lg text-gray-900 dark:text-white">Recent Alerts</h3>
+                                    <button onClick={() => setDashboardPage('alerts')} className="text-sm text-green-600 dark:text-green-400 font-bold hover:underline">View All</button>
+                                </div>
+                                <div className="flex-1 overflow-y-auto pr-2 space-y-3 md:space-y-4 custom-scrollbar">
+                                    {ALERT_DATA.slice(0,5).map((alert) => (
+                                        <div key={alert.id} onClick={() => handleAlertClick(alert.palmId)} className="p-4 md:p-5 rounded-2xl bg-gray-50 dark:bg-gray-800/50 border border-gray-100 dark:border-gray-800 hover:bg-white dark:hover:bg-gray-800 hover:shadow-md dark:hover:shadow-none transition-all cursor-pointer group">
+                                            <div className="flex justify-between items-start mb-2">
+                                                <Badge type={alert.severity} text={alert.severity.toUpperCase()} />
+                                                <span className="text-xs text-gray-400 font-medium">{alert.time}</span>
+                                            </div>
+                                            <div className="font-bold text-sm text-gray-900 dark:text-white mb-1 flex items-center gap-2">
+                                              {alert.palmId}
+                                              <ChevronRight size={14} className="opacity-0 group-hover:opacity-100 transition-opacity text-gray-400 -ml-1"/>
+                                            </div>
+                                            <p className="text-xs text-gray-500 dark:text-gray-400 leading-relaxed line-clamp-2 font-medium">{alert.message}</p>
+                                        </div>
+                                    ))}
+                                </div>
+                             </Card>
+                          </div>
+                       </div>
+                       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 md:gap-8 animate-fade-in-up delay-600">
+                         <Card className="p-6 md:p-8">
+                             <h3 className="font-bold text-lg text-gray-900 dark:text-white mb-6 md:mb-8 flex items-center gap-2">
+                                 <Activity size={20} className="text-blue-500" /> AI Risk Trends (30 Days)
+                             </h3>
+                             <div className="h-48 md:h-56 flex items-end gap-1.5 md:gap-2.5 px-2">
+                                 {Array.from({length: 30}).map((_, i) => {
+                                     const height = Math.random() * 70 + 20;
+                                     return (
+                                         <div key={i} className="flex-1 bg-blue-50 dark:bg-blue-900/30 hover:bg-blue-100 dark:hover:bg-blue-800/50 rounded-t-md relative group transition-colors">
+                                             <div style={{height: `${height}%`}} className="absolute bottom-0 w-full bg-blue-500 rounded-t-md transition-all duration-500 shadow-sm"></div>
+                                         </div>
+                                     )
+                                 })}
+                             </div>
+                         </Card>
+                         <Card className="p-6 md:p-8">
+                             <h3 className="font-bold text-lg text-gray-900 dark:text-white mb-6 md:mb-8 flex items-center gap-2">
+                                 <Thermometer size={20} className="text-orange-500" /> Temperature Distribution
+                             </h3>
+                             <div className="h-48 md:h-56 flex items-center justify-center">
+                                 <div className="text-center text-gray-400 text-sm w-full">
+                                     <div className="flex items-end gap-2 md:gap-3 h-40 justify-center px-4 md:px-8">
+                                         <div className="flex-1 bg-green-100 dark:bg-green-900/30 h-[20%] rounded-t-xl relative group"></div>
+                                         <div className="flex-1 bg-green-200 dark:bg-green-800/50 h-[40%] rounded-t-xl relative group"></div>
+                                         <div className="flex-1 bg-green-500 h-[80%] rounded-t-xl relative group shadow-lg shadow-green-500/20 dark:shadow-none"><div className="absolute top-3 left-0 right-0 text-white font-bold text-xs hidden md:block">Avg</div></div>
+                                         <div className="flex-1 bg-green-200 dark:bg-green-800/50 h-[30%] rounded-t-xl relative group"></div>
+                                         <div className="flex-1 bg-orange-200 dark:bg-orange-900/50 h-[10%] rounded-t-xl relative group"></div>
+                                     </div>
+                                 </div>
+                             </div>
+                         </Card>
+                         {/* NEW BATTERY INSIGHT */}
+                         <Card className="p-6 md:p-8">
+                             <h3 className="font-bold text-lg text-gray-900 dark:text-white mb-6 md:mb-8 flex items-center gap-2">
+                                 <Battery size={20} className="text-green-500" /> Battery Health
+                             </h3>
+                             <div className="flex items-center justify-center h-48 md:h-56">
+                                <div className="relative w-40 h-40 flex items-center justify-center">
+                                   <svg className="absolute inset-0 transform -rotate-90 w-full h-full">
+                                      <circle cx="80" cy="80" r="70" stroke="currentColor" strokeWidth="10" fill="transparent" className="text-gray-100 dark:text-gray-800" />
+                                      <circle cx="80" cy="80" r="70" stroke="currentColor" strokeWidth="10" fill="transparent" strokeDasharray="440" strokeDashoffset="44" className="text-green-500" />
+                                   </svg>
+                                   <div className="text-center">
+                                      <div className="text-3xl font-bold text-gray-900 dark:text-white">92%</div>
+                                      <div className="text-xs text-gray-500 uppercase font-bold">Optimal</div>
+                                   </div>
+                                </div>
+                             </div>
+                         </Card>
+                       </div>
+                    </>
+                 )}
+
+                 {dashboardPage === 'palms' && <PalmsPage onSelectPalm={setSelectedPalm} />}
+                 
+                 {dashboardPage === 'alerts' && (
+                   <Card className="p-6 md:p-8 animate-fade-in-up">
+                     <h2 className="text-2xl font-bold mb-6 md:mb-8 text-gray-900 dark:text-white">Alert Center</h2>
+                     <div className="space-y-4">
+                       {ALERT_DATA.map(alert => (
+                          <div key={alert.id} onClick={() => handleAlertClick(alert.palmId)} className="flex flex-col md:flex-row md:items-center justify-between p-5 border border-gray-100 dark:border-gray-800 rounded-2xl hover:bg-gray-50 dark:hover:bg-gray-900/50 cursor-pointer transition-colors group">
+                            <div className="flex items-start gap-5">
+                               <div className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${alert.severity === 'critical' ? 'bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400' : 'bg-orange-100 dark:bg-orange-900/30 text-orange-600 dark:text-orange-400'}`}>
+                                 {alert.severity === 'critical' ? <AlertTriangle size={24}/> : <Activity size={24}/>}
+                               </div>
+                               <div>
+                                  <div className="font-bold text-gray-900 dark:text-white flex items-center gap-3 text-lg">{alert.palmId} <span className="text-xs font-medium text-gray-500 dark:text-gray-400 bg-gray-100 dark:bg-gray-800 px-2 py-1 rounded-md">{alert.time}</span></div>
+                                  <div className="text-gray-600 dark:text-gray-300 mt-1">{alert.message}</div>
+                               </div>
+                            </div>
+                            <div className="mt-4 md:mt-0 flex items-center gap-4 self-end md:self-auto">
+                               <Badge type={alert.severity} text={alert.severity} />
+                               <div className="p-2 rounded-full hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors">
+                                  <ChevronRight className="text-gray-400 dark:text-gray-500" />
+                               </div>
+                            </div>
+                          </div>
+                       ))}
+                     </div>
+                   </Card>
+                 )}
+
+                 {dashboardPage === 'network' && (
+                    <div className="animate-fade-in-up">
+                        <PalmGridMap data={PALM_GRID_DATA} onSelectPalm={setSelectedPalm} selectedPalm={selectedPalm} height="h-[600px] md:h-[700px]" />
+                    </div>
+                 )}
+
+                 {dashboardPage === 'reports' && <ReportsPage showToast={addToast} />}
+
+              </main>
+            </div>
+            {/* Overlays */}
+            {selectedPalm && (
+               <div className="fixed inset-0 bg-black/20 dark:bg-black/80 backdrop-blur-sm z-40 transition-opacity duration-300" onClick={() => setSelectedPalm(null)}></div>
+            )}
+            <PalmDetailDrawer palm={selectedPalm} onClose={() => setSelectedPalm(null)} showToast={addToast} />
+            <AIAssistant />
+          </div>
+        )}
+        <ToastContainer toasts={toasts} />
+      </div>
+    </div>
+  );
+}
+
+// STYLES & ANIMATIONS
+const style = document.createElement('style');
+style.textContent = `
+  @keyframes float {
+    0% { transform: translateY(0px) rotate(-10deg); }
+    50% { transform: translateY(-15px) rotate(-5deg); }
+    100% { transform: translateY(0px) rotate(-10deg); }
+  }
+  .animate-float {
+    animation: float 6s ease-in-out infinite;
+  }
+  @keyframes fade-in-up {
+    from { opacity: 0; transform: translateY(20px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .animate-fade-in-up {
+    animation: fade-in-up 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+  .delay-100 { animation-delay: 0.1s; }
+  .delay-200 { animation-delay: 0.2s; }
+  .delay-300 { animation-delay: 0.3s; }
+  .delay-400 { animation-delay: 0.4s; }
+  .delay-500 { animation-delay: 0.5s; }
+  .delay-600 { animation-delay: 0.6s; }
+  
+  @keyframes slide-in-right {
+    from { transform: translateX(100%); }
+    to { transform: translateX(0); }
+  }
+  .animate-slide-in-right {
+    animation: slide-in-right 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+
+  @keyframes scan-down {
+    0% { top: 0%; opacity: 0; }
+    10% { opacity: 1; }
+    90% { opacity: 1; }
+    100% { top: 100%; opacity: 0; }
+  }
+  .animate-scan-down {
+    animation: scan-down 4s linear infinite;
+  }
+
+  @keyframes music-bar {
+    0%, 100% { transform: scaleY(0.5); }
+    50% { transform: scaleY(1); }
+  }
+  .animate-music-bar {
+    animation: music-bar 1s ease-in-out infinite;
+  }
+
+  @keyframes ping-slow {
+    0% { transform: translate(-50%, -50%) scale(1); opacity: 0.8; }
+    100% { transform: translate(-50%, -50%) scale(1.5); opacity: 0; }
+  }
+  .animate-ping-slow {
+    animation: ping-slow 3s cubic-bezier(0, 0, 0.2, 1) infinite;
+  }
+
+  /* Custom Scrollbar */
+  .custom-scrollbar::-webkit-scrollbar {
+    width: 6px;
+  }
+  .custom-scrollbar::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .custom-scrollbar::-webkit-scrollbar-thumb {
+    background-color: rgba(0, 0, 0, 0.1);
+    border-radius: 20px;
+  }
+  .custom-scrollbar:hover::-webkit-scrollbar-thumb {
+    background-color: rgba(0, 0, 0, 0.2);
+  }
+  
+  html { scroll-behavior: smooth; }
+  
+  /* Dark mode scrollbar support */
+  .dark .custom-scrollbar::-webkit-scrollbar-thumb {
+    background-color: rgba(255, 255, 255, 0.1);
+  }
+  .dark .custom-scrollbar:hover::-webkit-scrollbar-thumb {
+    background-color: rgba(255, 255, 255, 0.2);
+  }
+
+  /* 3D Transformation Utilities */
+  .perspective-container {
+    perspective: 1000px;
+  }
+  .transform-style-3d {
+    transform-style: preserve-3d;
+  }
+  .rotate-x-60 {
+    transform: rotateX(60deg) rotateZ(-45deg);
+  }
+`;
+document.head.appendChild(style);

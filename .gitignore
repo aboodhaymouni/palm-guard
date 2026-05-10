@@ -1,0 +1,46 @@
+# Dependencies
+node_modules/
+.pnp/
+.pnp.js
+
+# Build outputs
+dist/
+build/
+.vite/
+*.local
+
+# Logs
+*.log
+npm-debug.log*
+yarn-error.log
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+backend/data/palmguard.db
+backend/data/palmguard.db-journal
+backend/data/palmguard.db-wal
+backend/data/palmguard.db-shm
+
+# Firmware build artifacts
+firmware/palmguard-esp32s3/.pio/
+firmware/palmguard-esp32s3/.vscode/
+firmware/palmguard-esp32s3/include/secrets.h
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+*.swp
+
+# Generated text from PDFs (regenerable)
+full_report.txt
+enhanced_report.txt
+extension_report.txt
